@@ -33,3 +33,45 @@ The commercial assistant remains separate. The pilot policy allows only explicit
 ## Included tests
  
 Policy unit tests and a disposable PostgreSQL tenant E2E scenario cover feature allowlisting, budget estimate bounds, malicious/PII inputs, strict output contract, wrong tenant webhook secret, independent catalogs and quotes, price changes and disabling the tenant. No real network/provider calls are made. These tests do not prove security of future ordering or payment paths. CI must verify them.
+
+## Increment 2 — durable sessions and budget holds
+
+This increment adds five additive SQL tables. Four tenant-scoped tables are
+covered by ENABLE/FORCE RLS and the runtime role inventory; the global budget
+table holds aggregate amounts only, with no customer or restaurant identifiers.
+
+- The authenticated instance binding resolves the restaurant, then the strict
+  direct-message envelope and timestamp are checked. Only normal Brazilian
+  phone JIDs are supported in this pilot, not groups, broadcasts or LID aliases.
+  A separate random key `RESTAURANT_WHATSAPP_AI_IDENTITY_KEY` (64 hex characters)
+  derives HMAC conversation and event keys from tenant and connection generation.
+  No phone, message body, name, address, audio, or webhook secret is persisted.
+  Rotating the identity key or connection secret starts a new namespace; do not
+  rotate during an active pilot without reconciliation.
+- Conversation row locking serializes claims. Duplicate provider message IDs
+  do not claim again, even if the recipient is changed. Busy/stale events are
+  not dispatched. Session phase expires after 30 minutes idle, except human
+  handoff stays sticky. Claims are not automatically replayed after crashes.
+  There is no automatic cleanup or worker recovery yet. Retention/purge,
+  persistent message delivery, structured cart, authenticated human takeover
+  and recovery, and address collection remain required.
+- `RESTAURANT_WHATSAPP_AI_TENANT_MONTHLY_MICROS` and
+  `RESTAURANT_WHATSAPP_AI_PLATFORM_MONTHLY_MICROS` are positive integer
+  micro-USD limits; absent/invalid means no reserve. UTC calendar-month buckets,
+  one conservative text hold per message (800 micro-USD under the existing
+  proposed Luna policy), no retries or automatic cap increase mid-month.
+  This is separate from ADMIN credits, not a subscription entitlement.
+- Budget transactions serialize globally across replicas; both caps are
+  checked and updated atomically. Valid actual usage settles once and releases
+  unused hold. Uncertain/invalid usage retains the hold and pauses further
+  reservations globally across months. A crash may leave a HELD record.
+  Implement audited reconciliation before any live provider calls. No external
+  model request is made by this change. Audio transcription has no budget path
+  and cannot use the text hold. Provider pricing and enforceable token limits
+  must be reverified before inference. Caps are not a provider invoice.
+- E2E tests exercise the disposable PostgreSQL runtime role: same customer and
+  same provider ID at different restaurants, concurrent claims, cross-tenant
+  reads/writes, concurrent holds, settlement and uncertainty.
+- Existing webhook, worker, customer ordering, commercial AI and production
+  configuration remain unchanged. Do not enable a live pilot until remaining
+  security, budget and recovery gates have passed.
