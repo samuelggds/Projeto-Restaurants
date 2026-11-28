@@ -14,7 +14,7 @@ export const MAX_MODEL_COMPLETION_TOKENS = 400;
 
 export function isRestaurantWhatsappAiPilotEnabled(
   restaurantId: number,
-  env: Pick<NodeJS.ProcessEnv, 'RESTAURANT_WHATSAPP_AI_ENABLED' | 'RESTAURANT_WHATSAPP_AI_PILOT_IDS'> = process.env,
+  env: Partial<Pick<NodeJS.ProcessEnv, 'RESTAURANT_WHATSAPP_AI_ENABLED' | 'RESTAURANT_WHATSAPP_AI_PILOT_IDS'>> = process.env,
 ) {
   if (!Number.isSafeInteger(restaurantId) || restaurantId <= 0 ||
       env.RESTAURANT_WHATSAPP_AI_ENABLED !== 'true') return false;
@@ -37,8 +37,12 @@ export function estimateRestaurantWhatsappTextMicros(inputTokens: number, output
 export function safeRestaurantWhatsappMenuName(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const text = value.trim();
-  if (!text || text.length > 100 ||
-      /[\r\n\u0000-\u001f\u007f]|https?:\/\/|www\.|(?:sk-|APP_USR-|gh[pousr]_)/iu.test(text) ||
+  const hasControlCharacter = Array.from(text).some((char) => {
+    const code = char.charCodeAt(0);
+    return code < 32 || code === 127;
+  });
+  if (!text || text.length > 100 || hasControlCharacter ||
+      /https?:\/\/|www\.|(?:sk-|APP_USR-|gh[pousr]_)/iu.test(text) ||
       hasCommercialWhatsappPersonalData(text) ||
       isRestrictedCommercialDisclosureRequest(text) ||
       isCommercialWhatsappPromptOverride(text)) return null;
