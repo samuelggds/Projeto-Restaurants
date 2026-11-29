@@ -1,7 +1,5 @@
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import jwt from 'jsonwebtoken';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { getJwtSecret } from '../../../config/auth.js';
 import prisma from '../../../config/prisma.js';
 import { createSmtpTransporter } from '../../../services/smtpTransport.js';
 import { strongPasswordSchema } from '../../../validators/PasswordValidator.js';
@@ -11,13 +9,12 @@ import adminPortalAccessService from '../../adminPortal/services/AdminPortalAcce
 import { AVAILABLE_PLAN_TYPES } from '../../billing/config/planConfig.js';
 import createRestaurantService, { TrialPlanChangedError } from './CreateRestaurantService.js';
 import { ensureTrialSignupAvailable } from './trialSignupPolicy.js';
+import { ensureDraftOwnerAvailable } from './PublicTrialMenuService.js';
+import { codeFor, expiresInMinutes, issueChallenge, issueMenuSession, menuOwnerKey, menuTokenSchema,
+  portalKeyFor, trialChallengeSchema, trialVerificationSchema, TrialSignupError, verifiedChallengeId, verifyMenuSession } from './trialSignupCredentials.js';
+import { reviewedTrialItemsSchema } from './trialSignupMenuStore.js';
 
-const emailSchema = z.string().trim().max(254).pipe(createRestaurantSchema.shape.admin.shape.email);
-export const trialChallengeSchema = z.strictObject({ email: emailSchema });
-export const trialActivationSchema = z.strictObject({
-  email: emailSchema,
-  challenge: z.string().min(40).max(1500),
-  code: z.string().regex(/^\d{6}$/u, 'Informe o código de seis dígitos.'),
+const activationFields = {
   restaurantName: createRestaurantSchema.shape.restaurant.shape.name,
   ownerName: createRestaurantSchema.shape.admin.shape.name,
   password: strongPasswordSchema,
@@ -26,42 +23,11 @@ export const trialActivationSchema = z.strictObject({
   plan: z.enum(AVAILABLE_PLAN_TYPES),
   quotedMonthlyFee: z.number().nonnegative(),
   quotedTrialDays: z.number().int().min(1).max(90),
-});
-
-const challengeAudience = 'gastronexa-restaurant-trial';
-const expiresInMinutes = 15;
-
-export class TrialSignupError extends Error {
-  constructor(readonly status: number, message: string, readonly code?: string) {
-    super(message);
-  }
-}
-
-function secretFor(purpose: string) {
-  const secret = getJwtSecret();
-  if (!secret) throw new TrialSignupError(503, 'A ativação está temporariamente indisponível.');
-  return createHmac('sha256', secret).update(`restaurant-trial:${purpose}`).digest();
-}
-
-function codeFor(challengeId: string) {
-  const digest = createHmac('sha256', secretFor('email-code')).update(challengeId).digest();
-  return String(digest.readUInt32BE(0) % 1_000_000).padStart(6, '0');
-}
-
-function verifiedChallengeId(email: string, challenge: string, code: string) {
-  const secret = secretFor('challenge');
-  let claims;
-  try {
-    claims = jwt.verify(challenge, secret, { audience: challengeAudience, algorithms: ['HS256'] });
-  } catch {
-    throw new TrialSignupError(400, 'Código inválido ou expirado. Confira o e-mail ou peça outro código.');
-  }
-  if (typeof claims === 'string' || claims.sub !== email || !claims.jti ||
-      !timingSafeEqual(Buffer.from(code), Buffer.from(codeFor(claims.jti)))) {
-    throw new TrialSignupError(400, 'Código inválido ou expirado. Confira o e-mail ou peça outro código.');
-  }
-  return claims.jti;
-}
+};
+export const trialActivationSchema = z.union([
+  trialVerificationSchema.extend(activationFields),
+  trialChallengeSchema.extend({ ...activationFields, menuToken: menuTokenSchema, menuItems: reviewedTrialItemsSchema.optional() }),
+]);
 
 function activationResult(slug: string, key: string, trialEndsAt: Date) {
   return { adminPath: `/${slug}/admin/${key}`, menuPath: `/${slug}`, trialEndsAt: trialEndsAt.toISOString() };
@@ -85,10 +51,7 @@ export class PublicRestaurantTrialService {
     const mailer = createSmtpTransporter();
     if (!mailer) throw new TrialSignupError(503, 'O envio de códigos está indisponível. Tente novamente em instantes.');
     const id = randomUUID();
-    const challenge = jwt.sign({}, secretFor('challenge'), {
-      algorithm: 'HS256', audience: challengeAudience, subject: email, jwtid: id,
-      expiresIn: expiresInMinutes * 60,
-    });
+    const challenge = issueChallenge(email, id);
     try {
       await mailer.sendMail({
         from: process.env.ALERT_EMAIL_FROM || process.env.SMTP_USER,
@@ -102,10 +65,16 @@ export class PublicRestaurantTrialService {
     return { challenge, expiresInMinutes };
   }
 
-  async activate(data: z.infer<typeof trialActivationSchema>) {
+  async openMenu(data: z.infer<typeof trialVerificationSchema>) {
     const id = verifiedChallengeId(data.email, data.challenge, data.code);
+    await ensureDraftOwnerAvailable(data.email);
+    return issueMenuSession(data.email, id);
+  }
+
+  async activate(data: z.infer<typeof trialActivationSchema>) {
+    const id = 'menuToken' in data ? verifyMenuSession(data.menuToken, data.email).id : verifiedChallengeId(data.email, data.challenge, data.code);
     // This owner's verified challenge can recover its own committed response after a network failure.
-    const key = createHmac('sha256', secretFor('owner-portal')).update(id).digest('base64url');
+    const key = portalKeyFor(id);
     const previous = await previousActivation(data.email, key);
     if (previous) return { result: previous, created: false };
 
@@ -119,10 +88,11 @@ export class PublicRestaurantTrialService {
         },
         admin: { name: data.ownerName, email: data.email, password: data.password },
         plan: data.plan,
-      }, { portalKey: key, quotedMonthlyFee: data.quotedMonthlyFee, quotedTrialDays: data.quotedTrialDays });
+      }, { portalKey: key, quotedMonthlyFee: data.quotedMonthlyFee, quotedTrialDays: data.quotedTrialDays,
+        menu: 'menuItems' in data && data.menuItems ? { ownerKey: menuOwnerKey(data.email), items: data.menuItems } : undefined });
       return { created: true, result: activationResult(slug, key, account.trialEndsAt) };
     } catch (error) {
-      const duplicate = (error instanceof Error && error.message.startsWith('Já existe')) ||
+      const duplicate = (error instanceof Error && (error.message.startsWith('Já existe') || error.message === 'Esse slug já existe. Escolha outro.')) ||
         (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002');
       if (duplicate) {
         const committed = await previousActivation(data.email, key);

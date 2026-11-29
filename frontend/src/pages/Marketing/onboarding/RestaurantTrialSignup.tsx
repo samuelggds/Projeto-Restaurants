@@ -15,6 +15,7 @@ import {
   getTrialAvailability,
   loadTrialPlans,
   requestTrialCode,
+  verifyTrialMenu,
   trialRequestError,
   type TrialAccess,
   type TrialChallenge,
@@ -23,6 +24,8 @@ import {
 } from './trialApi';
 import TrialMenuSetup from './TrialMenuSetup';
 import { useTrialOwnerLogin } from './useTrialOwnerLogin';
+import { SignupMenuFields } from './SignupMenuFields';
+import { useSignupMenu } from './useSignupMenu';
 import './RestaurantTrialSignup.css';
 
 const TrialBillingPreferences = lazy(() =>
@@ -47,6 +50,7 @@ const calendar = new Intl.DateTimeFormat('pt-BR', {
 
 export default function RestaurantTrialSignup() {
   const ownerLogin = useTrialOwnerLogin();
+  const menu = useSignupMenu();
   const query = new URLSearchParams(window.location.search);
   const demoModel = (query.get('modelo') || '').toUpperCase();
   const demo = Object.hasOwn(storefronts, demoModel)
@@ -64,12 +68,15 @@ export default function RestaurantTrialSignup() {
   const [access, setAccess] = useState<TrialAccess | null>(null);
   const [busy, setBusy] = useState(false);
   const [billingOpen, setBillingOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
   const codeInput = useRef<HTMLInputElement>(null);
   const finishHeading = useRef<HTMLHeadingElement>(null);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
   const [notice, setNotice] = useState('');
   const plan = plans?.find((item) => item.code === requestedPlan) || plans?.[0];
+  const prepareMenu = !menu.session && (menu.files.length > 0 || menu.items.length > 0);
   const selectedDemoSlug = category && storefronts[category];
   const photo = selectedDemoSlug
     ? demoStores[selectedDemoSlug].cover
@@ -99,21 +106,38 @@ export default function RestaurantTrialSignup() {
 
   useEffect(() => {
     if (access) finishHeading.current?.focus();
+    else if (menu.session) reviewHeading.current?.focus();
     else if (challenge) codeInput.current?.focus();
-  }, [challenge, access]);
+  }, [challenge, access, menu.session]);
 
   async function sendCode(values: TrialDetails) {
     if (pending.current) return;
+    if (
+      menu.session &&
+      challenge &&
+      details?.email === values.email &&
+      Date.parse(menu.session.expiresAt) > Date.now()
+    ) {
+      setDetails(values);
+      setEditing(false);
+      setError('');
+      menu.readFiles(menu.session);
+      return;
+    }
     pending.current = true;
     setBusy(true);
     setError('');
     setNotice('');
     try {
       const next = await requestTrialCode(values.email);
-      if (challenge) setNotice('Novo código enviado. Use o código mais recente.');
+      if (menu.session || (details && details.email !== values.email)) {
+        menu.resetSession(details?.email === values.email);
+      }
+      if (challenge && !editing) setNotice('Novo código enviado. Use o código mais recente.');
       if (codeInput.current) codeInput.current.value = '';
       setDetails(values);
       setChallenge(next);
+      setEditing(false);
     } catch (err) {
       if (isAxiosError(err) && err.response?.data?.code === 'TRIAL_SIGNUP_UNAVAILABLE') {
         setRegistration('contact');
@@ -157,27 +181,54 @@ export default function RestaurantTrialSignup() {
 
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!challenge || !details || pending.current) return;
+    if (!challenge || !details || pending.current || menu.job) return;
     const form = event.currentTarget;
     if (!form.reportValidity()) return;
     const fields = new FormData(form);
     const password = String(fields.get('password') || '');
-    const passwordInput = form.elements.namedItem('password') as HTMLInputElement;
-    const [passwordError] = validatePassword(password, password, PRIVILEGED_PASSWORD_POLICY);
-    passwordInput.setCustomValidity(passwordError || '');
-    if (!form.reportValidity()) return;
+    if (!prepareMenu) {
+      const passwordInput = form.elements.namedItem('password') as HTMLInputElement;
+      const [passwordError] = validatePassword(password, password, PRIVILEGED_PASSWORD_POLICY);
+      passwordInput.setCustomValidity(passwordError || '');
+      if (!form.reportValidity()) return;
+    }
     pending.current = true;
     setBusy(true);
     setError('');
     setNotice('');
     try {
+      if (prepareMenu) {
+        const session = await verifyTrialMenu(
+          details.email,
+          challenge.challenge,
+          String(fields.get('code') || ''),
+        );
+        menu.readFiles(session);
+        return;
+      }
+      if (menu.session && menu.files.some((file) => !file.processed)) {
+        setError('Leia ou remova as fotos pendentes antes de ativar.');
+        return;
+      }
+      if (menu.items.length > 100) {
+        setError(
+          'Você pode ativar com até 100 produtos. Retire os itens que deseja cadastrar depois.',
+        );
+        return;
+      }
+      const proof = menu.session
+        ? {
+            menuToken: menu.session.menuToken,
+            ...(menu.items.length ? { menuItems: menu.reviewedProducts() } : {}),
+          }
+        : { challenge: challenge.challenge, code: String(fields.get('code') || '') };
       const result = await activateTrial({
         ...details,
-        challenge: challenge.challenge,
-        code: String(fields.get('code') || ''),
+        ...proof,
         password,
       });
       setAccess(result);
+      menu.clear();
       setChallenge(null);
       await ownerLogin.signIn(result, details.email, password);
     } catch (err) {
@@ -185,17 +236,23 @@ export default function RestaurantTrialSignup() {
         setRegistration('contact');
         setChallenge(null);
       } else if (isAxiosError(err) && err.response?.data?.code === 'TRIAL_PLAN_CHANGED') {
-        setChallenge(null);
+        setEditing(true);
         setPlans(null);
         setPlanRequest((previous) => previous + 1);
         setError(
           'As condições desse plano mudaram. Revise o plano atualizado e confirme sua escolha.',
         );
+      } else if (isAxiosError(err) && err.response?.data?.code === 'TRIAL_MENU_SESSION_INVALID') {
+        menu.resetSession();
+        setChallenge(null);
+        setError('A verificação expirou. Peça um novo código para continuar com seus produtos.');
       } else {
         setError(
           trialRequestError(
             err,
-            'Não foi possível confirmar a ativação. Tente novamente com o mesmo código.',
+            menu.session
+              ? 'Confira os dados e tente ativar novamente.'
+              : 'Não foi possível confirmar o código ou a ativação. Tente novamente.',
           ),
         );
       }
@@ -214,7 +271,13 @@ export default function RestaurantTrialSignup() {
         </a>
         <a href="/#vitrines">Voltar aos cardápios</a>
       </header>
-      <div className={access ? 'gx-trial__layout gx-trial__layout--complete' : 'gx-trial__layout'}>
+      <div
+        className={
+          access || (menu.session && !editing)
+            ? 'gx-trial__layout gx-trial__layout--complete'
+            : 'gx-trial__layout'
+        }
+      >
         <aside className="gx-trial__story" aria-label="Seu cardápio na GastroNexa">
           <img src={photo || '/marketing-vitrines/hero-restaurantes-mobile-640.webp'} alt="" />
           <div>
@@ -350,63 +413,88 @@ export default function RestaurantTrialSignup() {
                 <p role="status">Verificando a disponibilidade do teste…</p>
               )}
             </>
-          ) : challenge && details && plan ? (
+          ) : challenge && details && plan && !editing ? (
             <>
               <MailCheck className="gx-trial__icon" aria-hidden="true" />
-              <h1 id="gx-trial-title">Confirme seu e-mail</h1>
+              <h1 id="gx-trial-title" ref={reviewHeading} tabIndex={-1}>
+                {menu.session ? 'Prepare seu restaurante' : 'Confirme seu e-mail'}
+              </h1>
               <p>
-                Enviamos um código de seis dígitos para <strong>{details.email}</strong>. Ele vale
-                por {challenge.expiresInMinutes} minutos.
+                {menu.session ? (
+                  <>
+                    E-mail confirmado. Finalize o cardápio de{' '}
+                    <strong>{details.restaurantName}</strong> e ative seu teste.
+                  </>
+                ) : (
+                  <>
+                    Enviamos um código de seis dígitos para <strong>{details.email}</strong>. Ele
+                    vale por {challenge.expiresInMinutes} minutos.
+                  </>
+                )}
               </p>
               <form onSubmit={confirm} aria-busy={busy}>
                 <fieldset disabled={busy} className="gx-trial__fields">
-                  <label>
-                    Código do e-mail
-                    <input
-                      name="code"
-                      ref={codeInput}
-                      autoComplete="one-time-code"
-                      inputMode="numeric"
-                      pattern="[0-9]{6}"
-                      maxLength={6}
-                      required
-                    />
-                  </label>
-                  <label>
-                    Crie sua senha
-                    <input
-                      name="password"
-                      type="password"
-                      autoComplete="new-password"
-                      minLength={8}
-                      maxLength={128}
-                      required
-                      aria-describedby="gx-trial-password"
-                      onInput={(e) => e.currentTarget.setCustomValidity('')}
-                    />
-                  </label>
-                  <small id="gx-trial-password">
-                    Use ao menos 8 caracteres, com maiúscula, minúscula, número e símbolo.
-                  </small>
-                  <div className="gx-trial__terms">
-                    <strong>Hoje, {currency.format(0)}</strong>
-                    <span>
-                      {plan.name} com {plan.trialDays}{' '}
-                      {plan.trialDays === 1 ? 'dia útil' : 'dias úteis'} de teste. Depois, a
-                      mensalidade será de {currency.format(plan.monthlyFee)}, com pagamento por Pix.
-                      Você pode escolher o cartão após ativar a conta.
-                    </span>
-                  </div>
-                  <label className="gx-trial__agree">
-                    <input type="checkbox" required />{' '}
-                    <span>
-                      Concordo com o plano, o valor após o teste e os{' '}
-                      <a href="/termos" target="_blank" rel="noopener noreferrer">
-                        termos de uso
-                      </a>
-                      .
-                    </span>
-                  </label>
+                  {menu.session ? (
+                    <SignupMenuFields menu={menu} review />
+                  ) : (
+                    <label>
+                      Código do e-mail
+                      <input
+                        name="code"
+                        ref={codeInput}
+                        autoComplete="one-time-code"
+                        inputMode="numeric"
+                        pattern="[0-9]{6}"
+                        maxLength={6}
+                        required
+                      />
+                    </label>
+                  )}
+                  {!prepareMenu && (
+                    <>
+                      {menu.session && !menu.items.length && !menu.job && (
+                        <label className="gx-trial__agree">
+                          <input name="useTemplate" type="checkbox" required />
+                          <span>Começar com o cardápio modelo do meu tipo de restaurante.</span>
+                        </label>
+                      )}
+                      <label>
+                        Crie sua senha
+                        <input
+                          name="password"
+                          type="password"
+                          autoComplete="new-password"
+                          minLength={8}
+                          maxLength={128}
+                          required
+                          aria-describedby="gx-trial-password"
+                          onInput={(e) => e.currentTarget.setCustomValidity('')}
+                        />
+                      </label>
+                      <small id="gx-trial-password">
+                        Use ao menos 8 caracteres, com maiúscula, minúscula, número e símbolo.
+                      </small>
+                      <div className="gx-trial__terms">
+                        <strong>Hoje, {currency.format(0)}</strong>
+                        <span>
+                          {plan.name} com {plan.trialDays}{' '}
+                          {plan.trialDays === 1 ? 'dia útil' : 'dias úteis'} de teste. Depois, a
+                          mensalidade será de {currency.format(plan.monthlyFee)}, com pagamento por
+                          Pix. Você pode escolher o cartão após ativar a conta.
+                        </span>
+                      </div>
+                      <label className="gx-trial__agree">
+                        <input type="checkbox" required />{' '}
+                        <span>
+                          Concordo com o plano, o valor após o teste e os{' '}
+                          <a href="/termos" target="_blank" rel="noopener noreferrer">
+                            termos de uso
+                          </a>
+                          .
+                        </span>
+                      </label>
+                    </>
+                  )}
                 </fieldset>
                 {error && (
                   <p className="gx-trial__error" role="alert">
@@ -414,20 +502,30 @@ export default function RestaurantTrialSignup() {
                   </p>
                 )}
                 {notice && <p role="status">{notice}</p>}
-                <button type="submit" className="gx-trial__primary" disabled={busy}>
-                  {busy ? 'Aguarde…' : 'Ativar meu restaurante'}
+                <button
+                  type="submit"
+                  className="gx-trial__primary"
+                  disabled={busy || Boolean(menu.job)}
+                >
+                  {busy
+                    ? 'Aguarde…'
+                    : prepareMenu
+                      ? 'Preparar meu cardápio'
+                      : 'Ativar meu restaurante'}
                 </button>
                 <div className="gx-trial__actions">
-                  <button type="button" disabled={busy} onClick={() => void sendCode(details)}>
-                    Reenviar código
-                  </button>
+                  {!menu.session && (
+                    <button type="button" disabled={busy} onClick={() => void sendCode(details)}>
+                      Reenviar código
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || Boolean(menu.job)}
                     onClick={() => {
                       setError('');
                       setNotice('');
-                      setChallenge(null);
+                      setEditing(true);
                     }}
                   >
                     Editar dados
@@ -438,10 +536,7 @@ export default function RestaurantTrialSignup() {
           ) : (
             <>
               <h1 id="gx-trial-title">Ative seu restaurante</h1>
-              <p>
-                Escolha seu tipo de cozinha para começar com um cardápio editável, com pratos e
-                fotos.
-              </p>
+              <p>Cadastre seu restaurante e escolha como montar seu primeiro cardápio.</p>
               <form onSubmit={start} aria-busy={busy}>
                 <fieldset disabled={busy} className="gx-trial__fields">
                   <div className="gx-trial__pair">
@@ -512,6 +607,7 @@ export default function RestaurantTrialSignup() {
                       />
                     </label>
                   </div>
+                  <SignupMenuFields menu={menu} />
                   <label>
                     Plano
                     <select
@@ -559,7 +655,11 @@ export default function RestaurantTrialSignup() {
                   </p>
                 )}
                 <button className="gx-trial__primary" type="submit" disabled={busy || !plan}>
-                  {busy ? 'Enviando código…' : 'Receber código por e-mail'}
+                  {busy
+                    ? 'Aguarde…'
+                    : menu.session
+                      ? 'Continuar cadastro'
+                      : 'Receber código por e-mail'}
                 </button>
               </form>
             </>

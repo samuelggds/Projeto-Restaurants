@@ -56,7 +56,7 @@ export function StorefrontShowcase() {
       <div className="gx-storefronts__inner">
         <div className="gx-storefronts__header">
           <h2 id={headingId}>Quatro cozinhas, <em>quatro cardápios.</em></h2>
-          <p>Escolha uma loja e experimente um pedido com dados fictícios, da sacola à entrega. Em qualquer cardápio, você pode começar a ativação do seu restaurante para o teste gratuito.</p>
+          <p>Experimente um pedido com dados fictícios, da sacola à entrega. Para começar seu teste gratuito, escolha uma vitrine e ative seu restaurante. Já no cadastro, você pode fotografar seu cardápio e conferir os produtos que vão entrar na sua loja.</p>
         </div>
         <ul className="gx-storefronts__list">
           {storefronts.map((store) => (

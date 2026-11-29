@@ -8,6 +8,9 @@ vi.mock('../../../Services/api', () => ({
   default: { defaults: { baseURL: 'https://api.example.test', timeout: 15000 } },
 }));
 vi.mock('./TrialMenuSetup', () => ({ default: () => <div>Configure seu cardápio</div> }));
+vi.mock('../../../utils/persistentImage', () => ({
+  createPersistentImageDataUrl: vi.fn(async () => 'data:image/webp;base64,YWJj'),
+}));
 vi.mock('../../admin/components/RecurringBillingPayment', () => ({
   RecurringBillingPayment: () => <div>Preferências da mensalidade</div>,
 }));
@@ -25,7 +28,9 @@ vi.mock('../../Login/domain/adminPortalSession', () => ({
 }));
 vi.mock('../../../Services/authService', () => ({
   default: {
-    login: mockAuth.login, logout: mockAuth.logout, verifyLogin2fa: mockAuth.verifyMfa,
+    login: mockAuth.login,
+    logout: mockAuth.logout,
+    verifyLogin2fa: mockAuth.verifyMfa,
     getPendingMfaChallenge: () => ({ mfaToken: 'desafio-do-canal' }),
   },
 }));
@@ -70,13 +75,17 @@ describe('ativação pública do restaurante', () => {
   const post = vi.spyOn(axios, 'post');
 
   const field = (name: string) =>
-    container.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`)!;
+    container.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      `[name="${name}"]`,
+    )!;
   function fill(name: string, value: string) {
     const element = field(name);
     const prototype =
       element instanceof HTMLSelectElement
         ? HTMLSelectElement.prototype
-        : HTMLInputElement.prototype;
+        : element instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value);
     element.dispatchEvent(
       new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }),
@@ -106,6 +115,37 @@ describe('ativação pública do restaurante', () => {
     container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
     submit();
   }
+  function button(label: string) {
+    const result = Array.from(container.querySelectorAll('button')).find(
+      (entry) => entry.textContent?.trim() === label,
+    );
+    if (!result) throw new Error(`Botão ausente: ${label}`);
+    return result;
+  }
+  function selectPhoto(type = 'image/jpeg') {
+    const input = field('menuPhotos');
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: [new File(['imagem'], 'pagina.jpg', { type })],
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  async function verifyMenu() {
+    await startChallenge();
+    fill('code', '123456');
+    await act(async () => submit());
+  }
+  function activateReviewed() {
+    fill('password', 'Bom!Cardapio2026');
+    container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    submit();
+  }
+  const session = () => ({
+    data: {
+      menuToken: 'sessao-do-cardapio',
+      expiresAt: new Date(Date.now() + 90 * 60_000).toISOString(),
+    },
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -275,8 +315,224 @@ describe('ativação pública do restaurante', () => {
       (button) => button.textContent === 'Confirmar segundo fator',
     )!;
     await act(async () => confirmMfa.click());
-    expect(mockAuth.verifyMfa).toHaveBeenCalledWith({ mfaToken: 'desafio-do-canal', code: '654321' });
+    expect(mockAuth.verifyMfa).toHaveBeenCalledWith({
+      mfaToken: 'desafio-do-canal',
+      code: '654321',
+    });
     expect(mockAuth.accept).toHaveBeenCalledOnce();
     expect(container.textContent).toContain('Configure seu cardápio');
   });
+
+  it('oferece a foto com os dados do dono e só envia a imagem após confirmar o e-mail', async () => {
+    await render();
+    expect(field('restaurantName')).toBeTruthy();
+    await act(async () => selectPhoto('text/html'));
+    expect(container.textContent).toContain('Escolha arquivos JPG');
+    await act(async () => selectPhoto());
+    expect(container.textContent).toContain('pagina.jpg');
+    expect(post).not.toHaveBeenCalled();
+    post.mockImplementation(async (path) => {
+      if (path.endsWith('/challenge'))
+        return { data: { challenge: 'teste', expiresInMinutes: 15 } };
+      if (path.endsWith('/menu-session')) return session();
+      if (path.endsWith('/menu-preview'))
+        return {
+          data: {
+            items: [
+              {
+                name: 'Prato da casa',
+                category: 'Almoço',
+                description: null,
+                price: null,
+                imageId: null,
+                image: null,
+              },
+            ],
+          },
+        };
+      if (path.endsWith('/menu-image'))
+        return { data: { imageId: 'foto-gerada', image: 'data:image/webp;base64,aW1n' } };
+      return { data: verified };
+    });
+    await verifyMenu();
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      '/restaurant-trials/challenge',
+      '/restaurant-trials/menu-session',
+      '/restaurant-trials/menu-preview',
+    ]);
+    expect(field('itemPrice-0').value).toBe('');
+    await act(async () => {
+      fill('itemDescription-0', 'Tilápia grelhada com legumes');
+      fill('itemPrice-0', '38.90');
+      fill('itemName-0', 'Tilápia da casa');
+    });
+    await act(async () => button('Gerar foto com IA').click());
+    expect(post).toHaveBeenCalledWith(
+      '/restaurant-trials/menu-image',
+      {
+        menuToken: 'sessao-do-cardapio',
+        name: 'Tilápia da casa',
+        description: 'Tilápia grelhada com legumes',
+      },
+      expect.objectContaining({ withCredentials: false }),
+    );
+    expect(container.textContent).toContain('Foto ilustrativa gerada por IA');
+    await act(async () => activateReviewed());
+    const activation = post.mock.calls.find(([url]) => url.endsWith('/activate'))?.[1];
+    expect(activation).toMatchObject({
+      menuToken: 'sessao-do-cardapio',
+      menuItems: [
+        {
+          name: 'Tilápia da casa',
+          category: 'Almoço',
+          description: 'Tilápia grelhada com legumes',
+          price: 38.9,
+          imageId: 'foto-gerada',
+        },
+      ],
+    });
+    expect(JSON.stringify(activation)).not.toContain('data:image');
+    expect(activation).not.toHaveProperty('code');
+    expect(container.textContent).toContain('Teste ativado');
+  });
+
+  it('permite digitar um produto sem foto, interromper a geração e ativar com os dados revisados', async () => {
+    await render();
+    await act(async () => button('Digitar meus produtos').click());
+    await act(async () => {
+      fill('itemName-0', 'Espresso');
+      fill('itemPrice-0', '8');
+    });
+    post.mockImplementation(async (path, _data, config) => {
+      if (path.endsWith('/challenge'))
+        return { data: { challenge: 'teste', expiresInMinutes: 15 } };
+      if (path.endsWith('/menu-session')) return session();
+      if (path.endsWith('/menu-image'))
+        return new Promise((_, reject) => {
+          (config?.signal as AbortSignal).addEventListener('abort', () =>
+            reject(new Error('Interrompido')),
+          );
+        });
+      return { data: verified };
+    });
+    await verifyMenu();
+    await act(async () => button('Gerar foto com IA').click());
+    expect(button('Ativar meu restaurante').disabled).toBe(true);
+    await act(async () => button('Interromper geração').click());
+    await act(async () => activateReviewed());
+    expect(post.mock.calls.some(([url]) => url.endsWith('/menu-preview'))).toBe(false);
+    expect(post).toHaveBeenCalledWith(
+      '/restaurant-trials/activate',
+      expect.objectContaining({
+        menuItems: [
+          { name: 'Espresso', category: 'Cardápio', description: '', price: 8, imageId: null },
+        ],
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('a geração em lote preserva a foto original e os resultados recebidos se o limite for atingido', async () => {
+    await render();
+    await act(async () => selectPhoto());
+    const photo = 'data:image/webp;base64,aW1n';
+    post.mockImplementation(async (path, data) => {
+      if (path.endsWith('/challenge'))
+        return { data: { challenge: 'teste', expiresInMinutes: 15 } };
+      if (path.endsWith('/menu-session')) return session();
+      if (path.endsWith('/menu-preview'))
+        return {
+          data: {
+            items: ['Pizza', 'Parmegiana', 'Massa'].map((name, index) => ({
+              name,
+              category: 'Pratos',
+              description: 'Receita da casa',
+              price: 30,
+              imageId: index ? null : 'foto-real',
+              image: index ? null : photo,
+            })),
+          },
+        };
+      if (path.endsWith('/menu-image')) {
+        if ((data as { name: string }).name === 'Parmegiana')
+          return { data: { imageId: 'foto-prato', image: photo } };
+        throw {
+          isAxiosError: true,
+          response: { status: 429, data: { error: 'Limite de fotos atingido.' } },
+        };
+      }
+      return { data: verified };
+    });
+    await verifyMenu();
+    await act(async () => button('Gerar todas as fotos que faltam (2)').click());
+    expect(post.mock.calls.filter(([path]) => path.endsWith('/menu-image'))).toHaveLength(2);
+    expect(container.textContent).toContain('Limite de fotos atingido.');
+    await act(async () => activateReviewed());
+    const activation = post.mock.calls.find(([path]) => path.endsWith('/activate'))?.[1] as {
+      menuItems: { imageId: string | null }[];
+    };
+    expect(activation.menuItems.map((item) => item.imageId)).toEqual([
+      'foto-real',
+      'foto-prato',
+      null,
+    ]);
+  });
+
+  it.each([
+    ['dono@example.test', 'foto-do-proprietario'],
+    ['outro@example.test', null],
+  ])(
+    'renova a sessão para %s preservando fotos apenas para o mesmo e-mail',
+    async (email, expectedImage) => {
+      await render();
+      await act(async () => selectPhoto());
+      let firstAttempt = true;
+      post.mockImplementation(async (path) => {
+        if (path.endsWith('/challenge'))
+          return { data: { challenge: 'teste', expiresInMinutes: 15 } };
+        if (path.endsWith('/menu-session')) return session();
+        if (path.endsWith('/menu-preview'))
+          return {
+            data: {
+              items: [
+                {
+                  name: 'X-salada',
+                  category: 'Lanches',
+                  description: 'Com alface e tomate',
+                  price: 23,
+                  image: 'data:image/webp;base64,aW1n',
+                  imageId: 'foto-do-proprietario',
+                },
+              ],
+            },
+          };
+        if (firstAttempt) {
+          firstAttempt = false;
+          throw {
+            isAxiosError: true,
+            response: { status: 401, data: { code: 'TRIAL_MENU_SESSION_INVALID' } },
+          };
+        }
+        return { data: verified };
+      });
+      await verifyMenu();
+      await act(async () => activateReviewed());
+      expect(container.textContent).toContain('A verificação expirou');
+      await act(async () => {
+        fill('email', email!);
+        submit();
+      });
+      await act(async () => {
+        fill('code', '123456');
+        submit();
+      });
+      await act(async () => activateReviewed());
+      const activation = post.mock.calls.filter(([path]) => path.endsWith('/activate')).at(-1)?.[1];
+      expect(activation).toMatchObject({
+        email,
+        menuItems: [{ name: 'X-salada', imageId: expectedImage }],
+      });
+      expect(post.mock.calls.filter(([path]) => path.endsWith('/menu-preview'))).toHaveLength(1);
+    },
+  );
 });

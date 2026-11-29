@@ -1,11 +1,10 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { distributedRateLimitOptions } from '../../../middlewares/security/PostgresRateLimitStore.js';
-import publicRestaurantTrialService, {
-  trialActivationSchema,
-  trialChallengeSchema,
-  TrialSignupError,
-} from '../services/PublicRestaurantTrialService.js';
+import publicRestaurantTrialService, { trialActivationSchema } from '../services/PublicRestaurantTrialService.js';
+import { trialChallengeSchema, trialVerificationSchema, TrialSignupError } from '../services/trialSignupCredentials.js';
+import { generateTrialMenuImage, previewTrialMenu, trialGenerateSchema, trialPreviewSchema } from '../services/PublicTrialMenuService.js';
+import { TrialMenuMediaError } from '../services/trialMenuMedia.js';
 import { getTrialSignupAvailability, TrialSignupUnavailableError } from '../services/trialSignupPolicy.js';
 
 const router = Router();
@@ -30,11 +29,13 @@ router.use((_req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
-router.use(rateLimit({ ...distributedRateLimitOptions('restaurant-trials-ip'), ...limiterOptions, limit: 20 }));
+const accessLimit = rateLimit({ ...distributedRateLimitOptions('restaurant-trials-ip'), ...limiterOptions, limit: 20 });
+const mediaLimit = rateLimit({ ...distributedRateLimitOptions('restaurant-trial-media-ip'), ...limiterOptions, limit: 60 });
+const verifyLimit = perEmailLimit('restaurant-trial-email-attempts', 8);
 
-router.get('/availability', async (_req, res) => res.json(await getTrialSignupAvailability()));
+router.get('/availability', accessLimit, async (_req, res) => res.json(await getTrialSignupAvailability()));
 
-router.post('/challenge', perEmailLimit('restaurant-trial-email-sends', 3), async (req, res, next) => {
+router.post('/challenge', accessLimit, perEmailLimit('restaurant-trial-email-sends', 3), async (req, res, next) => {
   const parsed = trialChallengeSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Informe um e-mail válido.' });
   try {
@@ -44,7 +45,25 @@ router.post('/challenge', perEmailLimit('restaurant-trial-email-sends', 3), asyn
   }
 });
 
-router.post('/activate', perEmailLimit('restaurant-trial-email-attempts', 8), async (req, res, next) => {
+router.post('/menu-session', accessLimit, verifyLimit, async (req, res) => {
+  const parsed = trialVerificationSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Confira o e-mail e o código de verificação.' });
+  return res.json(await publicRestaurantTrialService.openMenu(parsed.data));
+});
+
+router.post('/menu-preview', mediaLimit, async (req, res) => {
+  const parsed = trialPreviewSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Confira a foto e a sessão do cadastro.' });
+  return res.json(await previewTrialMenu(parsed.data));
+});
+
+router.post('/menu-image', mediaLimit, async (req, res) => {
+  const parsed = trialGenerateSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Confira o nome e a descrição do produto.' });
+  return res.json(await generateTrialMenuImage(parsed.data));
+});
+
+router.post('/activate', accessLimit, verifyLimit, async (req, res, next) => {
   const parsed = trialActivationSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
   try {
@@ -60,6 +79,7 @@ router.use(((error, _req, res, next) => {
     return res.status(403).json({ error: error.message, code: 'TRIAL_SIGNUP_UNAVAILABLE' });
   }
   if (error instanceof TrialSignupError) return res.status(error.status).json({ error: error.message, code: error.code });
+  if (error instanceof TrialMenuMediaError) return res.status(error.status).json({ error: error.message });
   return next(error);
 }) satisfies import('express').ErrorRequestHandler);
 

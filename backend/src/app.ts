@@ -115,6 +115,7 @@ app.use((_req, res, next) => {
 
 app.use(platformMaintenanceMiddleware);
 
+app.use('/restaurant-trials/menu-preview', express.json({ limit: '2504kb' }));
 app.use(express.json({ limit: process.env.MAX_JSON_BODY_SIZE || '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 

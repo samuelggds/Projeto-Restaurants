@@ -14,6 +14,7 @@ import { drainNotificationOutbox } from '../services/notificationOutbox.js';
 import { deliverSalesLeadEmails } from '../modules/salesLeads/services/SalesLeadEmailOutboxService.js';
 import { drainCommercialWhatsapp } from '../modules/salesLeads/services/CommercialWhatsappService.js';
 import { drainAiImageJobs } from '../modules/aiSupport/services/AiImageBatchJobService.js';
+import { cleanExpiredTrialMenuImages } from '../modules/restaurants/services/trialSignupMenuStore.js';
 
 type Environment = Record<string, string | undefined>;
 
@@ -46,6 +47,17 @@ export function createJobDefinitions(env: Environment = process.env): JobDefinit
   );
 
   return [
+    {
+      key: 'restaurant-trials.menu-image-cleanup',
+      description: 'Remoção das fotos de cadastros expirados',
+      runtime: 'worker',
+      schedule: { kind: 'interval', intervalMs: 15 * 60_000 },
+      leaseDurationMs: 60_000,
+      successCooldownMs: 10 * 60_000,
+      failureBackoffMs: 60_000,
+      runOnStart: true,
+      execute: cleanExpiredTrialMenuImages,
+    },
     {
       key: 'sales-leads.whatsapp-delivery',
       description: 'Entrega recuperável do WhatsApp comercial da GastroNexa',

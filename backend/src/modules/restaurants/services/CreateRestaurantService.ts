@@ -13,6 +13,7 @@ import { addBusinessDays, addDays } from '../../billing/utils/dateUtils.js';
 import { isAvailablePlan } from '../../billing/config/planConfig.js';
 import adminPortalAccessService from '../../adminPortal/services/AdminPortalAccessService.js';
 import { seedRestaurantTrialMenu } from './seedRestaurantTrialMenu.js';
+import { saveReviewedTrialMenu, type ReviewedTrialMenu } from './trialSignupMenuStore.js';
 import { ensureTrialSignupAvailable } from './trialSignupPolicy.js';
 
 type CreateRestaurantPayload = z.infer<typeof createRestaurantSchema>;
@@ -32,6 +33,7 @@ type VerifiedOwnerTrial = {
   portalKey: string;
   quotedMonthlyFee: number;
   quotedTrialDays: number;
+  menu?: ReviewedTrialMenu;
 };
 
 export class TrialPlanChangedError extends Error {}
@@ -175,7 +177,8 @@ export class CreateRestaurantService {
         await tx.restaurantSettings.create({
           data: { restaurantId: createdRestaurant.id, isOpenForOrders: false },
         });
-        await seedRestaurantTrialMenu(tx, createdRestaurant.id, category);
+        if (trial.menu) await saveReviewedTrialMenu(tx, createdRestaurant.id, trial.menu);
+        else await seedRestaurantTrialMenu(tx, createdRestaurant.id, category);
         await adminPortalAccessService.recordKey(tx, createdRestaurant, trial.portalKey, 'ADMIN', {
           actorUserId: createdAdmin.id,
         });

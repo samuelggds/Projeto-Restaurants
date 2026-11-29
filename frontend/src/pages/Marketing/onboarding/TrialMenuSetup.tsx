@@ -16,18 +16,22 @@ type Product = {
   configurationVersion: number;
 };
 
-export default function TrialMenuSetup({
-  access,
-  details,
-}: {
+type SetupProps = {
   access: TrialAccess;
   details: TrialDetails;
-}) {
+};
+
+export default function TrialMenuSetup({ access, details }: SetupProps) {
   const { user } = useAuth();
   const tenantId =
     user?.role === 'ADMIN' && user.email.toLowerCase() === details.email.toLowerCase()
       ? Number(user.restaurantId)
       : 0;
+  if (!tenantId) return null;
+  return <OwnerMenu key={tenantId} tenantId={tenantId} access={access} details={details} />;
+}
+
+function OwnerMenu({ tenantId, access, details }: SetupProps & { tenantId: number }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [settingsId, setSettingsId] = useState(0);
   const [open, setOpen] = useState(false);
@@ -38,15 +42,11 @@ export default function TrialMenuSetup({
   const [notice, setNotice] = useState('');
   const [attempt, setAttempt] = useState(0);
   const loadProducts = useCallback(async () => {
-    if (!tenantId) return;
     setProducts((await productsService.listProducts(tenantId)) as Product[]);
   }, [tenantId]);
 
   useEffect(() => {
     let current = true;
-    if (!tenantId) return;
-    setSettingsId(0);
-    setError('');
     Promise.all([productsService.listProducts(tenantId), settingsService.getMySettings()])
       .then(([items, settings]) => {
         if (!current) return;
@@ -117,12 +117,20 @@ export default function TrialMenuSetup({
     }
   }
 
-  if (!tenantId) return null;
   if (!settingsId)
     return (
       <div role="status">
         {error || 'Carregando seu cardápio…'}{' '}
-        {error && <button onClick={() => setAttempt(attempt + 1)}>Tentar novamente</button>}
+        {error && (
+          <button
+            onClick={() => {
+              setError('');
+              setAttempt(attempt + 1);
+            }}
+          >
+            Tentar novamente
+          </button>
+        )}
       </div>
     );
   return (

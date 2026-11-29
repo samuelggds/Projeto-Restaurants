@@ -272,6 +272,126 @@
 .gx-trial__error button {
   padding: 0;
 }
+.gx-signup-menu {
+  background: #fff8ea;
+  border: 1px solid #e2d2be;
+  border-radius: 0.85rem;
+  padding: clamp(0.85rem, 2vw, 1.3rem);
+  min-width: 0;
+}
+.gx-signup-menu > h2 {
+  margin: 0;
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 1.35rem;
+  letter-spacing: -0.03em;
+}
+.gx-signup-menu > h2 span {
+  font-size: 0.82rem;
+  font-weight: 500;
+  letter-spacing: normal;
+  color: #715453;
+}
+.gx-signup-menu > p {
+  margin: 0.35rem 0 0.9rem;
+}
+.gx-signup-menu__uploads,
+.gx-signup-menu__actions,
+.gx-signup-menu__progress {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.gx-trial__fields .gx-signup-menu__uploads label,
+.gx-signup-menu button {
+  position: relative;
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 0.8rem;
+  border: 1px solid #bd9697;
+  border-radius: 0.55rem;
+  background: #fffefa;
+  color: #711c2e;
+  font-weight: 550;
+  cursor: pointer;
+}
+.gx-signup-menu__uploads input[type='file'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.gx-signup-menu__uploads label:focus-within {
+  outline: 3px solid #9a4926;
+  outline-offset: 3px;
+}
+.gx-signup-menu__files {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gx-signup-menu__files li,
+.gx-signup-menu__item-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.gx-signup-menu__files button,
+.gx-signup-menu__item-title button {
+  border: 0;
+  padding: 0.25rem;
+  background: transparent;
+  text-decoration: underline;
+}
+.gx-signup-menu__product {
+  display: grid;
+  min-width: 0;
+  gap: 0.65rem;
+  background: #fffdfa;
+  border: 1px solid #ddcabb;
+  padding: 0.8rem;
+  border-radius: 0.65rem;
+}
+.gx-signup-menu__product figure {
+  margin: 0;
+}
+.gx-signup-menu__product img {
+  width: min(100%, 16rem);
+  aspect-ratio: 4/3;
+  object-fit: contain;
+  border-radius: 0.5rem;
+}
+.gx-signup-menu__product figcaption {
+  color: #6e5652;
+  font-size: 0.9rem;
+}
+.gx-signup-menu__product textarea {
+  width: 100%;
+  min-height: 4rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid #c7b7a7;
+  border-radius: 0.65rem;
+  background: #fffefa;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.4;
+  resize: vertical;
+}
+.gx-signup-menu__progress {
+  margin-top: 0.8rem;
+}
 .gx-trial__layout--complete {
   display: block;
   max-width: 58rem;

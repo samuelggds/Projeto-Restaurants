@@ -12,6 +12,16 @@ export type TrialPlan = {
 };
 export type TrialChallenge = { challenge: string; expiresInMinutes: number };
 export type TrialAccess = { adminPath: string; menuPath: string; trialEndsAt: string };
+export type TrialMenuSession = { menuToken: string; expiresAt: string };
+export type TrialMenuItem = {
+  name: string;
+  category: string;
+  description: string;
+  price: number | null;
+  imageId: string | null;
+  image: string | null;
+};
+export type TrialMenuProduct = Omit<TrialMenuItem, 'image' | 'price'> & { price: number };
 
 export type TrialDetails = {
   email: string;
@@ -29,6 +39,7 @@ const publicRequest = () => ({
   baseURL: api.defaults.baseURL,
   timeout: api.defaults.timeout,
   withCredentials: false,
+  skipBaseUrlFallback: true,
 });
 
 export async function getTrialAvailability(signal: AbortSignal) {
@@ -71,8 +82,59 @@ export async function requestTrialCode(email: string): Promise<TrialChallenge> {
   return data;
 }
 
+export async function verifyTrialMenu(email: string, challenge: string, code: string) {
+  const { data } = await axios.post<TrialMenuSession>(
+    '/restaurant-trials/menu-session',
+    { email, challenge, code },
+    publicRequest(),
+  );
+  if (!data?.menuToken || !Number.isFinite(Date.parse(data.expiresAt))) {
+    throw new Error('Não foi possível confirmar a sessão do cardápio.');
+  }
+  return data;
+}
+
+export async function readTrialMenuPhoto(
+  menuToken: string,
+  imageDataUrl: string,
+  photoMode: 'menu' | 'product',
+  signal: AbortSignal,
+) {
+  const { data } = await axios.post<{
+    items: (Omit<TrialMenuItem, 'description'> & { description: string | null })[];
+  }>(
+    '/restaurant-trials/menu-preview',
+    { menuToken, imageDataUrl, photoMode },
+    { ...publicRequest(), timeout: 180_000, signal },
+  );
+  if (!Array.isArray(data?.items)) throw new Error('Não foi possível ler os produtos da foto.');
+  return data.items.map((item) => ({ ...item, description: item.description || '' }));
+}
+
+export async function generateTrialProductPhoto(
+  menuToken: string,
+  name: string,
+  description: string,
+  signal: AbortSignal,
+) {
+  const { data } = await axios.post<{ imageId: string; image: string }>(
+    '/restaurant-trials/menu-image',
+    { menuToken, name, description },
+    { ...publicRequest(), timeout: 300_000, signal },
+  );
+  if (!data?.imageId || !data.image) throw new Error('Não foi possível carregar a imagem gerada.');
+  return data;
+}
+
+type TrialProof =
+  | { challenge: string; code: string }
+  | {
+      menuToken: string;
+      menuItems?: TrialMenuProduct[];
+    };
+
 export async function activateTrial(
-  payload: TrialDetails & { challenge: string; code: string; password: string },
+  payload: TrialDetails & { password: string } & TrialProof,
 ): Promise<TrialAccess> {
   const { data } = await axios.post('/restaurant-trials/activate', payload, publicRequest());
   const adminPath =
@@ -92,7 +154,10 @@ export async function activateTrial(
 export function trialRequestError(error: unknown, fallback: string) {
   if (axios.isAxiosError(error)) {
     if (error.response?.status === 429)
-      return 'Muitas tentativas em sequência. Aguarde alguns minutos para tentar novamente.';
+      return toUserFacingErrorMessage(
+        error.response?.data?.error,
+        'Muitas tentativas em sequência. Aguarde alguns minutos para tentar novamente.',
+      );
     return toUserFacingErrorMessage(error.response?.data?.error, fallback);
   }
   return fallback;
