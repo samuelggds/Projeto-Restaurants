@@ -129,6 +129,19 @@ function verifyRuntime(services, expectedMarkers = {}) {
 
 const configured = run();
 verifyRuntime(configured.services);
+for (const name of ['backend', 'worker']) {
+  const env = configured.services[name].environment;
+  assert.equal(env.RESTAURANT_WHATSAPP_AI_ENABLED, 'false');
+  for (const key of [
+    'RESTAURANT_WHATSAPP_AI_PILOT_IDS',
+    'RESTAURANT_WHATSAPP_AI_IDENTITY_KEY',
+    'RESTAURANT_WHATSAPP_AI_TENANT_MONTHLY_MICROS',
+    'RESTAURANT_WHATSAPP_AI_PLATFORM_MONTHLY_MICROS',
+  ]) {
+    assert.equal(env[key], '', name + ' must not have default operational AI configuration: ' + key);
+  }
+}
+
 assert.ok(
   configured.services.worker.healthcheck.test.some((value) => value.includes('3001/ready')),
 );

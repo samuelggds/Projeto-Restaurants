@@ -13,7 +13,7 @@ import {
   safeRestaurantWhatsappMenuName,
 } from '../domain/restaurantWhatsappAiPolicy.js';
 
-type ConnectionInput = { instanceName: string; webhookToken: string };
+export type ConnectionInput = { instanceName: string; webhookToken: string };
 type Connection = { restaurantId: number; webhookSecretHash: string; status: string };
 type CatalogEntry = { ref: number; name: string; priceCents: number };
 type InternalEntry = CatalogEntry & { productId: number; configurationVersion: number };
@@ -22,7 +22,7 @@ const instancePattern = /^gastronexa-(?:(?:dev|test|stage|prod)-[1-9][0-9]*-[a-f
 
 // Resolve identity only from the authenticated provider binding. No restaurantId,
 // customer identity, price or payment information from the webhook/model is accepted.
-async function authorizeConnection(input: ConnectionInput): Promise<number | null> {
+export async function authorizeRestaurantWhatsappAiConnection(input: ConnectionInput): Promise<number | null> {
   if (typeof input.instanceName !== 'string' || input.instanceName.length > 191 ||
       !instancePattern.test(input.instanceName) ||
       typeof input.webhookToken !== 'string' || !/^[a-f0-9]{64}$/u.test(input.webhookToken)) return null;
@@ -105,7 +105,7 @@ export async function prepareRestaurantWhatsappAiCatalog(input: ConnectionInput)
   // Copy primitive credentials so later mutation of the caller object cannot
   // change the restaurant binding of the returned closure.
   const binding = { instanceName: input.instanceName, webhookToken: input.webhookToken };
-  const restaurantId = await authorizeConnection(binding);
+  const restaurantId = await authorizeRestaurantWhatsappAiConnection(binding);
   if (restaurantId === null) return null;
   const entries = await loadCatalog(restaurantId);
   if (!entries?.length) return null;
@@ -119,7 +119,7 @@ export async function prepareRestaurantWhatsappAiCatalog(input: ConnectionInput)
       const selection = parseRestaurantWhatsappAiSelection(raw, allowedRefs);
       if (!selection) return null;
       try {
-        if (await authorizeConnection(binding) !== restaurantId) return null;
+        if (await authorizeRestaurantWhatsappAiConnection(binding) !== restaurantId) return null;
         const fresh = await loadCatalog(restaurantId);
         if (!fresh) return null;
         const current = new Map(fresh.map((entry) => [entry.productId, entry]));
