@@ -50,3 +50,5 @@ d4549fe36b3573d492dd8faf7cce9338b00b9aba:frontend/src/pages/admin/components/Tab
 d4549fe36b3573d492dd8faf7cce9338b00b9aba:frontend/src/pages/admin/components/TableMenuSettings.test.tsx:generic-api-key:215
 # PR #480, Security Hardening run 46291710677: synthetic cart revision fixture only.
 aca9d395d78da1848ae00b028ee88e369ca3897c:backend/src/modules/restaurantWhatsappAi/domain/restaurantWhatsappAiSecurity.test.ts:generic-api-key:63
+# PR #482, Security Hardening run 46306655277: synthetic cart revision fixture only.
+9e0020001701970c07196cdf0507fa899e235bf2:backend/src/modules/restaurantWhatsappAi/domain/restaurantWhatsappAiCheckoutPolicy.test.ts:generic-api-key:7

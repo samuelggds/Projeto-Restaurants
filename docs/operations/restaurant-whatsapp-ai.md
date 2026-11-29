@@ -204,3 +204,25 @@ table holds aggregate amounts only, with no customer or restaurant identifiers.
   isolation, revision invalidation, mandatory selections, stock checks and
   absence of order creation. Real WhatsApp/model and every customization variant
   still require staging validation.
+
+
+## Increment 6 — internal cash pickup checkout
+
+- Separate checkout feature flag defaults to false in backend and worker.
+- Explicit text command with the confirmed revision and customer name is required.
+  Audio transcripts and model outputs cannot authorize creation. Phone is
+  derived from the authenticated provider envelope. Name and phone go only to
+  the existing guest order flow, not to a model or AI cart storage.
+- Reuse CreateOrderService, serializable transaction, order idempotency,
+  stock decrement and kitchen printing. The server-only transaction guard
+  rechecks the tenant, connection, session, revision, availability and actual
+  pricing fingerprint and consumes the cart atomically with order creation.
+- Same revision and conversation share one idempotency key even when the
+  message ID changes. Duplicate requests do not create another order.
+  Replies do not expose internal IDs or personal data.
+- Cash on pickup only; no online payment, delivery, order editing or
+  automatic cancellation added. Existing kitchen and capacity rules apply.
+  Customer must seek human assistance for changing created orders.
+- New tests are mock-only with disposable PostgreSQL. No live WhatsApp
+  dispatch. Durable inbox/outbox, authenticated operational activation,
+  privacy review and end-to-end staging validation remain prerequisites.

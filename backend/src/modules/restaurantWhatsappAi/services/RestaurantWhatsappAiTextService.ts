@@ -7,6 +7,7 @@ import {
   type TextRequest,
 } from '../domain/restaurantWhatsappAiTextPolicy.js';
 import type { ConversationPhase } from '../domain/restaurantWhatsappAiSessionPolicy.js';
+import { isPickupCheckoutAttempt, PICKUP_CHECKOUT_HELP } from '../domain/restaurantWhatsappAiCheckoutPolicy.js';
 import { parseCartCommand, CART_HELP, CART_UNAVAILABLE } from '../domain/restaurantWhatsappAiCartPolicy.js';
 import {
   AUDIO_CONSENT_NOTICE, AUDIO_RETRY_REPLY, audioConsentCommand, restaurantWhatsappAudioEnabled,
@@ -86,6 +87,10 @@ export async function interpretRestaurantWhatsappAiText(
       await claim.finish('HUMAN_HANDOFF');
       return noReply;
     }
+    if (claim.kind === 'TEXT' && isPickupCheckoutAttempt(text)) {
+      const reply = await claim.checkoutPickup();
+      return finish('AWAITING_DETAILS',reply);
+    }
     if (claim.kind === 'AUDIO' && !restaurantWhatsappAudioEnabled())
       return finish('AWAITING_DETAILS','Por enquanto, envie seu pedido por texto.');
     if (claim.kind === 'AUDIO' && !await claim.canUseAudio())
@@ -111,6 +116,7 @@ export async function interpretRestaurantWhatsappAiText(
       if (!await claim.canUseAudio()) return finish('AWAITING_DETAILS',AUDIO_RETRY_REPLY);
       text = transcription.text;
     }
+    if (isPickupCheckoutAttempt(text)) return finish('AWAITING_DETAILS',PICKUP_CHECKOUT_HELP);
     const cartCommand = parseCartCommand(text);
     if (cartCommand) {
       const reply = await claim.applyCart(cartCommand);
