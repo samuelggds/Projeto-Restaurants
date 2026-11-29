@@ -80,6 +80,13 @@ test('ativação pública cria uma única loja, exige e-mail, preserva a escolha
 
 test('o cardápio revisado é criado na ativação, com fotos privadas, cotas compartilhadas e recuperação de repetições', async (t) => {
   await resetTenantE2EDatabase();
+  const browserGrants = await prisma.$queryRaw`
+    SELECT grant_row.privilege_type
+    FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) grant_row
+    LEFT JOIN pg_roles r ON r.oid = grant_row.grantee
+    WHERE c.oid = '"TrialSignupMenuAsset"'::regclass
+      AND (grant_row.grantee = 0 OR r.rolname IN ('anon', 'authenticated'))`;
+  assert.deepEqual(browserGrants, []);
   await prisma.platformSettings.create({ data: { id: 1, allowRestaurantSignup: true, requireManualApproval: false } });
   await prisma.platformPlan.create({
     data: { code: 'BASICO', name: 'Entrada', description: 'Plano público', features: [], monthlyFee: 79.9, trialDays: 7 },
