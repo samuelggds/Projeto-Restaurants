@@ -1,0 +1,58 @@
+name: Performance & Resilience
+
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '41 5 * * 0'
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: 'Smoke or 30-minute sustained workload'
+        type: choice
+        options: [smoke, extended]
+        default: extended
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-resilience-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  performance-validation:
+    name: Performance Resilience Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      TENANT_E2E_PERFORMANCE_PROFILE: ${{ github.event_name == 'schedule' && 'extended' || inputs.profile || 'smoke' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm --prefix backend ci
+      - name: Validate metric calculations and failure classification
+        working-directory: backend
+        run: node scripts/runTsxWithOsUserInfoFallback.cjs --test src/e2e/runtime/runtimePerformanceMetrics.test.ts
+      - name: Run baseline and isolated performance scenarios
+        shell: bash
+        run: |
+          set -o pipefail
+          npm --prefix backend run test:scale 2>&1 | tee performance-resilience.log
+      - name: Publish performance evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: performance-resilience-${{ github.sha }}
+          path: |
+            performance-resilience.log
+            artifacts/runtime-scale-120-restaurants.json
+            artifacts/runtime-performance.json
+          if-no-files-found: error
+          retention-days: 14
