@@ -2680,6 +2680,17 @@ enum InvoicePaymentAttemptStatus {
   EXPIRED
 }
 
+model TrialSignupMenuAsset {
+  id          String   @id @db.Uuid
+  ownerKey    String   @db.Char(64)
+  fingerprint String?  @db.Char(64)
+  image       String?
+  expiresAt   DateTime @db.Timestamptz(3)
+
+  @@unique([ownerKey, fingerprint])
+  @@index([expiresAt])
+}
+
 model RuntimeRateLimit {
   key       String   @id @db.VarChar(160)
   totalHits Int
