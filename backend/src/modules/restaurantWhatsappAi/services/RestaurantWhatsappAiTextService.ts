@@ -55,11 +55,11 @@ export async function interpretRestaurantWhatsappAiText(
   const claim = await claimRestaurantWhatsappAiInbound(input,body);
   if (claim.status !== 'CLAIMED') return noReply;
   // Never log message, envelope, provider errors, or model content.
-  async function finish(phase: ConversationPhase, reply: string): Promise<Result> {
+  const finish = async (phase: ConversationPhase, reply: string): Promise<Result> => {
     const canRespond = await claim.canRespond();
     const finished = await claim.finish(phase);
     return canRespond && finished ? {status:'REPLY',body:reply} : noReply;
-  }
+  };
   if (claim.phase === 'HUMAN_HANDOFF') {
     await claim.finish('HUMAN_HANDOFF');
     return noReply;
