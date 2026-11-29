@@ -7,11 +7,12 @@ import {
   RESTAURANT_WHATSAPP_AI_MODEL,
 } from '../domain/restaurantWhatsappAiPolicy.js';
 import { restaurantWhatsappAiBudgetLimits } from '../domain/restaurantWhatsappAiSessionPolicy.js';
+import { AUDIO_HOLD_MICROS, RESTAURANT_WHATSAPP_AUDIO_MODEL, audioUsageCostMicros } from '../domain/restaurantWhatsappAiAudioPolicy.js';
 
 type BudgetRow = { limitMicros: bigint; encumberedMicros: bigint };
 type ReservationRow = {
   period: string; status: 'HELD' | 'UNCERTAIN' | 'SETTLED';
-  reservedMicros: bigint; chargedMicros: bigint | null;
+  reservedMicros: bigint; chargedMicros: bigint | null; model: string;
 };
 type RequestIdentity = { restaurantId: number; eventKey: string };
 type Usage = { inputTokens: number; outputTokens: number };
@@ -29,7 +30,15 @@ async function lockBudget(db: TenantDbClient) {
 /** Internal only: call while holding the authenticated conversation row lock.
  * The model never supplies the tenant, reservation amount or authorization.
  */
-export async function reserveRestaurantWhatsappAiText(db: TenantDbClient, identity: RequestIdentity) {
+export function reserveRestaurantWhatsappAiText(db: TenantDbClient, identity: RequestIdentity) {
+  return reserveBudget(db, identity, RESTAURANT_WHATSAPP_AI_MODEL, maxTextMicros);
+}
+
+export function reserveRestaurantWhatsappAiAudio(db: TenantDbClient, identity: RequestIdentity) {
+  return reserveBudget(db, identity, RESTAURANT_WHATSAPP_AUDIO_MODEL, AUDIO_HOLD_MICROS);
+}
+
+async function reserveBudget(db: TenantDbClient, identity: RequestIdentity, model: string, amount: bigint) {
   const limits = restaurantWhatsappAiBudgetLimits();
   if (!limits) return false;
   const { restaurantId, eventKey } = identity;
@@ -70,19 +79,19 @@ export async function reserveRestaurantWhatsappAiText(db: TenantDbClient, identi
     WHERE "restaurantId" = ${restaurantId} AND "period" = ${period} FOR UPDATE
   `;
   if (!platform || !tenant ||
-      platform.encumberedMicros + maxTextMicros > platform.limitMicros ||
-      tenant.encumberedMicros + maxTextMicros > tenant.limitMicros) return false;
+      platform.encumberedMicros + amount > platform.limitMicros ||
+      tenant.encumberedMicros + amount > tenant.limitMicros) return false;
   await db.$executeRaw`
     INSERT INTO "RestaurantWhatsappAiReservation"
       ("restaurantId", "eventKey", "period", "model", "reservedMicros")
-    VALUES (${restaurantId}, ${eventKey}, ${period}, ${RESTAURANT_WHATSAPP_AI_MODEL}, ${maxTextMicros})
+    VALUES (${restaurantId}, ${eventKey}, ${period}, ${model}, ${amount})
   `;
   await db.$executeRaw`
-    UPDATE "RestaurantWhatsappAiPlatformBudget" SET "encumberedMicros" = "encumberedMicros" + ${maxTextMicros}
+    UPDATE "RestaurantWhatsappAiPlatformBudget" SET "encumberedMicros" = "encumberedMicros" + ${amount}
     WHERE "period" = ${period}
   `;
   await db.$executeRaw`
-    UPDATE "RestaurantWhatsappAiTenantBudget" SET "encumberedMicros" = "encumberedMicros" + ${maxTextMicros}
+    UPDATE "RestaurantWhatsappAiTenantBudget" SET "encumberedMicros" = "encumberedMicros" + ${amount}
     WHERE "restaurantId" = ${restaurantId} AND "period" = ${period}
   `;
   return true;
@@ -96,15 +105,23 @@ export async function settleRestaurantWhatsappAiText(identity: RequestIdentity, 
   const cost = usage === null ? null :
     estimateRestaurantWhatsappTextMicros(usage.inputTokens, usage.outputTokens);
   const charge = cost !== null && cost > 0 ? BigInt(cost) : null;
+  return settleBudget(identity, RESTAURANT_WHATSAPP_AI_MODEL, charge);
+}
+
+export function settleRestaurantWhatsappAiAudio(identity: RequestIdentity, seconds: number | null) {
+  return settleBudget(identity, RESTAURANT_WHATSAPP_AUDIO_MODEL, audioUsageCostMicros(seconds));
+}
+
+async function settleBudget(identity: RequestIdentity, model: string, charge: bigint | null) {
   const { restaurantId, eventKey } = identity;
   return withTenantDbContext(restaurantId, async (db) => {
     await lockBudget(db);
     const [reservation] = await db.$queryRaw<ReservationRow[]>`
-      SELECT "period", "status", "reservedMicros", "chargedMicros"
+      SELECT "period", "status", "reservedMicros", "chargedMicros", "model"
       FROM "RestaurantWhatsappAiReservation"
       WHERE "restaurantId" = ${restaurantId} AND "eventKey" = ${eventKey} FOR UPDATE
     `;
-    if (!reservation) return false;
+    if (!reservation || reservation.model !== model) return false;
     if (reservation.status === 'SETTLED') return charge !== null && charge === reservation.chargedMicros;
     if (reservation.status === 'UNCERTAIN') return false;
     if (charge === null || charge > reservation.reservedMicros) {
@@ -145,7 +162,7 @@ export async function abandonRestaurantWhatsappAiText(db: TenantDbClient, identi
   await lockBudget(db);
   const { restaurantId, eventKey } = identity;
   const [row] = await db.$queryRaw<ReservationRow[]>`
-    SELECT "period", "status", "reservedMicros", "chargedMicros"
+    SELECT "period", "status", "reservedMicros", "chargedMicros", "model"
     FROM "RestaurantWhatsappAiReservation"
     WHERE "restaurantId" = ${restaurantId} AND "eventKey" = ${eventKey} FOR UPDATE
   `;

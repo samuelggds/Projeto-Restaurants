@@ -132,6 +132,7 @@ verifyRuntime(configured.services);
 for (const name of ['backend', 'worker']) {
   const env = configured.services[name].environment;
   assert.equal(env.RESTAURANT_WHATSAPP_AI_ENABLED, 'false');
+  assert.equal(env.RESTAURANT_WHATSAPP_AI_AUDIO_ENABLED, 'false');
   for (const key of [
     'RESTAURANT_WHATSAPP_AI_PILOT_IDS',
     'RESTAURANT_WHATSAPP_AI_IDENTITY_KEY',

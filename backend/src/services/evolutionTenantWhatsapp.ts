@@ -5,6 +5,7 @@ import {
   encryptCredential,
 } from '../modules/restaurantSettings/security/credentialEncryption.js';
 import { buildTenantWhatsappGreeting } from './gupshupInbound.js';
+import { decodeEvolutionAudioBase64, MAX_AUDIO_BYTES } from '../modules/restaurantWhatsappAi/domain/restaurantWhatsappAiAudioPolicy.js';
 import { enqueueWhatsappSessionGreeting } from './notificationOutbox.js';
 
 type ConnectionRow = {
@@ -809,4 +810,59 @@ export async function processTenantEvolutionInbound(
     queued: Boolean(queued.queued),
     reason: queued.duplicate ? 'duplicate' : 'queued',
   } as const;
+}
+
+
+/** Operational AI only. The caller has authenticated the inbound and checked
+ * consent. Recheck the exact connection and never send webhook-supplied media
+ * URLs, message bodies, tenant overrides or the global Evolution API key.
+ * The provider must resolve the media by its stored message key.
+ */
+export async function fetchTenantEvolutionAiAudio(input: {
+  restaurantId: number; instanceName: string; webhookToken: string; messageId: string; jid: string;
+}): Promise<Buffer | null> {
+  if (!Number.isSafeInteger(input.restaurantId) || input.restaurantId <= 0 ||
+      !isTenantEvolutionInstanceName(input.instanceName) ||
+      !/^[a-f0-9]{64}$/u.test(input.webhookToken) ||
+      !/^[a-zA-Z0-9_-]{1,191}$/u.test(input.messageId) ||
+      !/^55[1-9]\d{9,10}@s\.whatsapp\.net$/u.test(input.jid)) return null;
+  const row = await readConnectionByRestaurant(input.restaurantId);
+  if (!row || row.restaurantId !== input.restaurantId || row.provider !== 'EVOLUTION' ||
+      row.status !== 'CONNECTED' || row.externalInstanceId !== input.instanceName ||
+      !secretMatches(input.webhookToken, row.webhookSecretHash)) return null;
+  const apiKey = instanceToken(row);
+  const maxResponseBytes = Math.ceil(MAX_AUDIO_BYTES / 3) * 4 + 4096;
+  const response = await fetch(
+    `${evolutionBaseUrl()}/chat/getBase64FromMediaMessage/${encodeURIComponent(row.externalInstanceId)}`,
+    {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
+      headers: { apikey: apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: { key: { id: input.messageId, remoteJid: input.jid, fromMe: false } },
+        convertToMp4: false,
+      }),
+    },
+  );
+  if (!response.body) return null;
+  const reader = response.body.getReader();
+  try {
+    if (!response.ok || Number(response.headers.get('content-length') || 0) > maxResponseBytes) return null;
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > maxResponseBytes) return null;
+      chunks.push(value);
+    }
+    const payload = record(JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown);
+    if (!payload) return null;
+    const base64 = payload.base64 ?? record(payload.data)?.base64;
+    return decodeEvolutionAudioBase64(base64);
+  } catch {
+    return null;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
 }
