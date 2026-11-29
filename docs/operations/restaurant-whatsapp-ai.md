@@ -72,6 +72,9 @@ table holds aggregate amounts only, with no customer or restaurant identifiers.
 - E2E tests exercise the disposable PostgreSQL runtime role: same customer and
   same provider ID at different restaurants, concurrent claims, cross-tenant
   reads/writes, concurrent holds, settlement and uncertainty.
-- Existing webhook, worker, customer ordering, commercial AI and production
-  configuration remain unchanged. Do not enable a live pilot until remaining
+- The production Compose runtime allowlist forwards the five operational AI
+  options to backend and worker. The enable flag defaults to false, and the
+  pilot IDs, identity key and both budget limits default to empty. No secret
+  value is committed. Existing webhook, worker behavior, customer ordering and
+  commercial AI remain unchanged. Do not enable a live pilot until remaining
   security, budget and recovery gates have passed.
