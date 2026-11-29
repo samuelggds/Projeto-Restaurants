@@ -1,0 +1,48 @@
+name: AI Security
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ai-security-validation:
+    name: AI Security Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NODE_ENV: test
+      OPENAI_API_KEY: ''
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: AI policy and adversarial regression tests (mock only)
+        run: |
+          set -euo pipefail
+          node scripts/runTsxWithOsUserInfoFallback.cjs --test src/modules/restaurantWhatsappAi/domain/restaurantWhatsappAi*.test.ts
+      - name: AI security E2E with disposable PostgreSQL and RLS
+        run: node scripts/runTenantE2E.mjs --ai-security-only
+      - name: Summarize successful AI security validation
+        run: |
+          echo '## AI Security — GastroNexa' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Policy tests and WhatsApp AI E2E passed (mock providers, disposable PostgreSQL, no production credentials).' >> "$GITHUB_STEP_SUMMARY"
