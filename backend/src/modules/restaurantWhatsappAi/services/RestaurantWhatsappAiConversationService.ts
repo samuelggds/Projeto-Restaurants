@@ -1,4 +1,10 @@
 import { createHash } from 'node:crypto';
+import { OrderType, PaymentMethod } from '@prisma/client';
+import createOrderService from '../../orders/services/CreateOrderService.js';
+import { OrderRequestError } from '../../orders/domain/OrderRequestError.js';
+import restaurantAccessService from '../../billing/services/RestaurantAccessService.js';
+import { readConfirmedPickupCart, validateAndConsumeConfirmedPickupCart } from './RestaurantWhatsappAiCartService.js';
+import { parsePickupCheckoutCommand, pickupCheckoutKeys, pickupCheckoutContext, restaurantWhatsappAiCheckoutEnabled, PICKUP_CHECKOUT_FAILED, PICKUP_CHECKOUT_DISABLED, PICKUP_CHECKOUT_HELP } from '../domain/restaurantWhatsappAiCheckoutPolicy.js';
 import { withTenantDbContext, type TenantDbClient } from '../../../database/tenantDbContext.js';
 import { authorizeRestaurantWhatsappAiConnection, prepareRestaurantWhatsappAiCatalog, type ConnectionInput } from './RestaurantWhatsappAiCatalogService.js';
 import {
@@ -139,6 +145,50 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
     kind: inbound.kind,
     // Functions keep ephemeral text and tenant credentials out of serializable state.
     readText: () => inbound.text,
+    async checkoutPickup() {
+      if (!restaurantWhatsappAiCheckoutEnabled()) return PICKUP_CHECKOUT_DISABLED;
+      if (inbound.kind !== 'TEXT' || result.phase === 'HUMAN_HANDOFF') return PICKUP_CHECKOUT_HELP;
+      const command = parsePickupCheckoutCommand(inbound.text);
+      if (!command) return PICKUP_CHECKOUT_HELP;
+      const keys = pickupCheckoutKeys(conversationKey, command.token);
+      const prepared = await withActiveClaim(async (db, session) => {
+        if (session.phase === 'HUMAN_HANDOFF') return null;
+        const existing = await db.order.findFirst({
+          where:{restaurantId,creationActor:keys.actor,creationRequestKey:keys.key},
+          select:{id:true},
+        });
+        if (existing) return {kind:'EXISTS'} as const;
+        const state = await readConfirmedPickupCart(db,identity,command.token);
+        return state ? {kind:'CART',state} as const : null;
+      });
+      if (!prepared) return PICKUP_CHECKOUT_FAILED;
+      if (prepared.kind === 'EXISTS') return 'Este carrinho já gerou um pedido. Nenhum pedido adicional foi criado. Solicite um atendente para consultar ou alterar o pedido.';
+      const state = prepared.state;
+      const creationRequest = pickupCheckoutContext(conversationKey,state,command.name);
+      try {
+        const order = await createOrderService.execute({
+          creationRequest, restaurantId, userRestaurantId:restaurantId,
+          type:OrderType.RETIRADA, payOnDeliveryMethod:PaymentMethod.DINHEIRO,
+          customerName:command.name, customerPhone:inbound.jid.split('@')[0],
+          items:state.lines.map(({productId,quantity,configurationVersion,ingredientIds,optionIds,optionQuantities,removedCompositionItemIds,portions,comboSelections})=>
+            ({productId,quantity,configurationVersion,ingredientIds,optionIds,optionQuantities,removedCompositionItemIds,portions,comboSelections})),
+        }, async (db,pricing) => {
+          if (!restaurantWhatsappAiCheckoutEnabled() || !(await restaurantAccessService.evaluate(restaurantId,db))?.allowed ||
+              !await connectionStillActive(db,restaurantId,binding)) throw new OrderRequestError('Checkout indisponível.');
+          const session = await lockSession(db,identity);
+          if (!session || session.expired || session.activeEventKey !== eventKey || session.phase === 'HUMAN_HANDOFF' ||
+              !await validateAndConsumeConfirmedPickupCart(db,identity,state,pricing))
+            throw new OrderRequestError('Cotação desatualizada.');
+        });
+        if (order.restaurantId !== restaurantId || order.type !== OrderType.RETIRADA || order.paid ||
+            Math.round(Number(order.total)*100)!==state.quote?.totalCents) return PICKUP_CHECKOUT_FAILED;
+        return 'Pedido de retirada registrado. Total: '+Number(order.total).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+
+          '. Pagamento em dinheiro no local. Nenhum pagamento foi confirmado. Para alterar o pedido, solicite um atendente.';
+      } catch {
+        // Never surface database/provider errors or retry with another revision.
+        return PICKUP_CHECKOUT_FAILED;
+      }
+    },
     async applyCart(command: CartCommand) {
       // Commands are parsed from the exact customer text (or settled audio transcript).
       // Never use model-supplied commands or identity.

@@ -1,4 +1,5 @@
 import { OrderType } from '@prisma/client';
+import { restaurantWhatsappAiCheckoutEnabled } from '../domain/restaurantWhatsappAiCheckoutPolicy.js';
 import type { TenantDbClient } from '../../../database/tenantDbContext.js';
 import orderPricingService from '../../orders/services/OrderPricingService.js';
 import { isRestaurantOpenForOrders } from '../../orders/utils/restaurantAvailability.js';
@@ -169,6 +170,14 @@ function makeLine(config:Config,quantity:number,choices?:CartChoices):CartLine|n
  * Do not return raw quote data. A second fingerprint binds the actual item
  * configuration and total. This is a quote, never a reservation of inventory.
  */
+type Pricing = Awaited<ReturnType<typeof orderPricingService.quote>>;
+
+export function pickupCartPricingFingerprint(lines:CartLine[],result:Pricing):CartQuote {
+  const totalCents=cents(result.total);
+  return {totalCents,fingerprint:cartFingerprint({lines,totalCents,
+    prices:result.orderItems.map(item=>[item.price,item.quantity,item.configurationSnapshot,item.customizations])})};
+}
+
 async function quoteCart(db:TenantDbClient,restaurantId:number,lines:CartLine[]) {
   if(!lines.length||!validateCartLines(lines))return null;
   const configs:Config[]=[];
@@ -230,8 +239,7 @@ async function quoteCart(db:TenantDbClient,restaurantId:number,lines:CartLine[])
       descriptions.push(String(i+1)+'. '+item.quantity+' x '+config.name+' — '+money(cents(item.price*item.quantity))+
         (extras.length?' ('+[...new Set(extras)].join(', ')+')':''));
     }
-    const quote:CartQuote={totalCents,fingerprint:cartFingerprint({lines,totalCents,
-      prices:result.orderItems.map(item=>[item.price,item.quantity,item.configurationSnapshot,item.customizations])})};
+    const quote=pickupCartPricingFingerprint(lines,result);
     return {quote,descriptions};
   } catch {return null;}
 }
@@ -265,6 +273,9 @@ function summarize(state:CartState,description:string[],prefix='Carrinho para re
     'Retirar: remover '+state.token+' 1',
     'Limpar: limpar '+state.token,
     'Confirmar cotação: confirmar '+state.token,
+    ...(state.confirmed&&restaurantWhatsappAiCheckoutEnabled()?[
+      'Para criar o pedido de retirada e pagar em dinheiro no local: finalizar '+state.token+' dinheiro SEU NOME',
+    ]:[]),
     'Nenhum pedido foi criado ou pagamento realizado.'].join('\n');
 }
 function updatedCart(state:CartState,lines:CartLine[],quote:CartQuote|null):CartState {
@@ -426,4 +437,31 @@ export async function makeRestaurantWhatsappAiSimpleLines(db:TenantDbClient,rest
 
 export async function clearRestaurantWhatsappAiCart(db:TenantDbClient,identity:Pick<Identity,'restaurantId'|'conversationKey'>) {
   await db.$executeRaw`DELETE FROM "RestaurantWhatsappAiCart" WHERE "restaurantId"=${identity.restaurantId} AND "conversationKey"=${identity.conversationKey}`;
+}
+
+/** Read under the caller's authenticated conversation lock. The exact
+ * revision must remain confirmed, unexpired and without an unaccepted proposal. */
+export async function readConfirmedPickupCart(db:TenantDbClient,identity:Identity,token:string) {
+  const state=await loadCart(db,identity);
+  if(!state||state.token!==token||!state.confirmed||!state.quote||state.proposal||!state.lines.length)return null;
+  return state;
+}
+
+/** Same serializable transaction as order, stock and print outbox creation.
+ * Validate the complete catalog snapshot and the actual order pricing, not just
+ * the total. Cart deletion rolls back if any later step fails. */
+export async function validateAndConsumeConfirmedPickupCart(
+  db:TenantDbClient,identity:Identity,expected:CartState,pricing:Pricing,
+) {
+  const state=await readConfirmedPickupCart(db,identity,expected.token);
+  if(!state||!state.quote||!expected.quote||
+      state.quote.fingerprint!==expected.quote.fingerprint||
+      cartFingerprint(state.lines)!==cartFingerprint(expected.lines)||
+      !await available(db,identity.restaurantId))return false;
+  const current=await quoteCart(db,identity.restaurantId,state.lines);
+  const actual=pickupCartPricingFingerprint(state.lines,pricing);
+  if(!current||current.quote.fingerprint!==state.quote.fingerprint||
+      actual.fingerprint!==state.quote.fingerprint||actual.totalCents!==state.quote.totalCents)return false;
+  await clearRestaurantWhatsappAiCart(db,identity);
+  return true;
 }
