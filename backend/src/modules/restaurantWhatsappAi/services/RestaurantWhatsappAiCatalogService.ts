@@ -115,6 +115,11 @@ export async function prepareRestaurantWhatsappAiCatalog(input: ConnectionInput,
 
   return {
     catalog,
+    resolveSimpleSelection(raw: unknown) {
+      const selection = parseRestaurantWhatsappAiSelection(raw, allowedRefs);
+      if (!selection) return null;
+      return selection.map(item => ({...byRef.get(item.ref)!, quantity:item.quantity}));
+    },
     async quotePickup(raw: unknown) {
       const selection = parseRestaurantWhatsappAiSelection(raw, allowedRefs);
       if (!selection) return null;

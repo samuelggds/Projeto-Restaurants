@@ -15,6 +15,8 @@ import {
 } from './RestaurantWhatsappAiBudgetService.js';
 import { audioConsentCommand, audioReservationKey, AUDIO_CONSENT_MINUTES, restaurantWhatsappAudioEnabled } from '../domain/restaurantWhatsappAiAudioPolicy.js';
 import { fetchTenantEvolutionAiAudio } from '../../../services/evolutionTenantWhatsapp.js';
+import { applyRestaurantWhatsappAiCart, makeRestaurantWhatsappAiSimpleLines, clearRestaurantWhatsappAiCart } from './RestaurantWhatsappAiCartService.js';
+import { parseCartCommand, type CartCommand } from '../domain/restaurantWhatsappAiCartPolicy.js';
 
 type SessionRow = {
   phase: ConversationPhase; activeEventKey: string | null; lastMessageAt: bigint; expired: boolean; audioConsented: boolean;
@@ -97,6 +99,7 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
           "audioConsentUntil" = NULL, "updatedAt" = CURRENT_TIMESTAMP
         WHERE "restaurantId" = ${restaurantId} AND "conversationKey" = ${conversationKey}
       `;
+      await clearRestaurantWhatsappAiCart(db,identity);
       recovered = true;
     }
     const inserted = await db.$executeRaw`
@@ -129,14 +132,50 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
   };
   const canUseAudio = async () => inbound.kind === 'AUDIO' && restaurantWhatsappAudioEnabled() &&
     await withActiveClaim(async (_db, session) => session.audioConsented && session.phase !== 'HUMAN_HANDOFF') === true;
+  let preparedCatalog: Awaited<ReturnType<typeof prepareRestaurantWhatsappAiCatalog>> = null;
   return {
     status: 'CLAIMED' as const,
     phase: result.phase,
     kind: inbound.kind,
     // Functions keep ephemeral text and tenant credentials out of serializable state.
     readText: () => inbound.text,
+    async applyCart(command: CartCommand) {
+      // Commands are parsed from the exact customer text (or settled audio transcript).
+      // Never use model-supplied commands or identity.
+      return withActiveClaim(async (db, session) => {
+        if (session.phase === 'HUMAN_HANDOFF') return null;
+        if (inbound.kind === 'TEXT' && JSON.stringify(parseCartCommand(inbound.text)) !== JSON.stringify(command)) return null;
+        if (inbound.kind === 'AUDIO') {
+          if (!restaurantWhatsappAudioEnabled() || !session.audioConsented) return null;
+          const [audio] = await db.$queryRaw<Array<{ status: string }>>`
+            SELECT "status" FROM "RestaurantWhatsappAiReservation"
+            WHERE "restaurantId" = ${restaurantId} AND "eventKey" = ${audioIdentity.eventKey}
+          `;
+          if (audio?.status !== 'SETTLED') return null;
+        }
+        return applyRestaurantWhatsappAiCart(db,identity,command);
+      });
+    },
+    async proposeCart(raw: unknown, prepared: NonNullable<Awaited<ReturnType<typeof prepareRestaurantWhatsappAiCatalog>>>) {
+      // Bind the proposal to the authenticated claim's own fresh catalog,
+      // not an externally supplied ID or model-supplied reference mapping.
+      if (prepared !== preparedCatalog) return null;
+      const entries = prepared.resolveSimpleSelection(raw);
+      if (!entries) return null;
+      return withActiveClaim(async (db, session) => {
+        if (session.phase === 'HUMAN_HANDOFF') return null;
+        const [settled] = await db.$queryRaw<Array<{ status: string }>>`
+          SELECT "status" FROM "RestaurantWhatsappAiReservation"
+          WHERE "restaurantId" = ${restaurantId} AND "eventKey" = ${eventKey}
+        `;
+        if (settled?.status !== 'SETTLED') return null;
+        const lines = await makeRestaurantWhatsappAiSimpleLines(db,restaurantId,entries);
+        return lines ? applyRestaurantWhatsappAiCart(db,identity,{kind:'PROPOSE',lines}) : null;
+      });
+    },
     async prepareCatalog() {
-      return prepareRestaurantWhatsappAiCatalog(binding, restaurantId);
+      preparedCatalog = await prepareRestaurantWhatsappAiCatalog(binding, restaurantId);
+      return preparedCatalog;
     },
     async canRespond() {
       if (await authorizeRestaurantWhatsappAiConnection(binding) !== restaurantId) return false;
@@ -221,6 +260,7 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
             AND "conversationKey" = ${conversationKey} AND "status" = 'PROCESSING'
         `;
         if (completed !== 1) throw new Error('Inconsistent WhatsApp AI conversation claim.');
+        if (phase === 'HUMAN_HANDOFF') await clearRestaurantWhatsappAiCart(db,identity);
         await db.$executeRaw`
           UPDATE "RestaurantWhatsappAiConversation" SET "activeEventKey" = NULL, "phase" = ${phase},
             "audioConsentUntil" = CASE WHEN ${phase} = 'HUMAN_HANDOFF' THEN NULL ELSE "audioConsentUntil" END,

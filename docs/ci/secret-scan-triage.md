@@ -28,3 +28,7 @@ A varredura de PRs, pushes e a varredura histórica agendada continuam ativas. `
 3. Determine se é fixture comprovadamente sintética, exemplo ou credencial potencialmente real.
 4. Para credencial potencialmente real, revogue/rotacione no provedor antes de considerar qualquer exceção.
 5. Somente findings comprovadamente sintéticos podem ser adicionados à `.gitleaksignore`, sempre por fingerprint exato e com revisão futura definida.
+
+## Revisão de 2026-11-29 — PR #480
+
+A execução `46291710677` reportou uma ocorrência `generic-api-key` no teste unitário `restaurantWhatsappAiSecurity.test.ts`, linha 63 do commit `aca9d395d78da1848ae00b028ee88e369ca3897c`. A inspeção do código confirmou que se trata de uma revisão fictícia de carrinho usada exclusivamente para validar a gramática de comandos, não de uma credencial de autenticação nem de um segredo emitido por provedor. A fixture agora é criada em tempo de execução pelo gerador de revisões existente. Somente o fingerprint histórico exato foi registrado em `.gitleaksignore`, sem exclusão de arquivos, regras ou diretórios. A revisão da exceção permanece prevista até 2026-12-15. O scanner e o canário de detecção permanecem inalterados.
