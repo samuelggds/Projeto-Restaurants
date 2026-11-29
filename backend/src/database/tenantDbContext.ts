@@ -53,6 +53,7 @@ export const TENANT_RLS_TABLES = [
   'RestaurantExternalDeliveryOnboarding',
   'RestaurantExternalDeliveryQuote',
   'RestaurantPrinterSettings',
+  'RestaurantWhatsappAiCart',
   'RestaurantWhatsappAiConversation',
   'RestaurantWhatsappAiInbound',
   'RestaurantWhatsappAiReservation',
