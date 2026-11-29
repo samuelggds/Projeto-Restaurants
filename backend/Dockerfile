@@ -18,6 +18,7 @@ WORKDIR /app
 COPY package*.json ./
 COPY prisma ./prisma
 RUN apk upgrade --no-cache \
+  && apk add --no-cache ffmpeg \
   && npm ci --omit=dev \
   && npx prisma generate --schema=/app/prisma/schema.prisma \
   && npm cache clean --force \

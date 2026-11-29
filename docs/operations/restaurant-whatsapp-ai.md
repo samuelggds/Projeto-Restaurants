@@ -121,3 +121,46 @@ table holds aggregate amounts only, with no customer or restaurant identifiers.
   same phone and provider ID across tenants, deterministic no-model paths,
   refusal of injected action fields, budget settlement, privacy checks,
   interruption and global pause. No change to the commercial assistant.
+
+
+## Increment 4 — consent-bound and metered voice transcription
+
+- Operational voice support has its own flag `RESTAURANT_WHATSAPP_AI_AUDIO_ENABLED`
+  (false by default in both backend and worker). The existing tenant pilot
+  allowlist, authenticated connection and billing access are still required.
+- Explicit text authorization lasts 30 minutes for the exact tenant/customer/
+  connection generation. Revocation and human handoff clear it. A voice
+  recording is never treated as a consent command. No download or provider
+  call before consent. A concurrent message can be BUSY; durable queueing and
+  prioritized revocation are still required before connecting live webhooks.
+- The tenant Evolution adapter uses the stored instance token, never the global
+  token, and sends only a validated provider message key to a fixed configured
+  server endpoint. No webhook media URL is used, redirects are denied, response
+  bytes and strict base64 are bounded to an initial 1 MiB input. The installed
+  Evolution version must be verified to resolve the stored key with the correct
+  sender and instance before activation. Malformed/unsupported media fails closed.
+- Restrict decoding to ordinary mono/stereo Ogg Opus, with FFmpeg installed in
+  the backend runtime image. Force the codec and pipe-only protocols, bound
+  allocations, wall time, output and local concurrency; re-encode as plain
+  mono 16 kHz PCM WAV and reject decoded duration above 30 seconds. No temporary
+  audio file or source metadata is uploaded. FFmpeg is an untrusted-media
+  parser and requires sandbox/resource-limit review, patching and load tests.
+- Use GPT-Transcribe via the official OpenAI endpoint, no retries, Portuguese
+  language and duration usage required. Published design-time tariff:
+  USD 0.0045/minute, with a conservative USD 0.0045 hold per recording (up to
+  60 billed seconds). Separate deterministic reservation identity for audio
+  and text under the same monthly budget. Settle audio before allowing Luna;
+  a missing or inconsistent duration retains the hold and blocks new paid
+  inference. If the remaining budget is insufficient, do not call Luna.
+- The raw voice may itself contain personal information. The customer notice
+  discloses external transcription and offers text as an alternative. Audio
+  and transcript remain in memory in our application, not stored or logged;
+  the text interpreter projects only its restricted catalog vocabulary to Luna.
+  Consent and provider data handling/retention need review before production.
+- Tests use a simulated provider/decoder and actual disposable PostgreSQL RLS
+  transactions to check same-phone isolation, permission expiry/revocation,
+  provider token/endpoint binding, duplicate events and two-stage accounting.
+  Validate actual Opus decoding and provider compatibility in staging.
+- No webhook registration, outbox, live customer response, order, payment,
+  commercial AI change or automatic reconciliation is enabled by this change.
+  Missing prerequisites from previous increments remain activation blockers.

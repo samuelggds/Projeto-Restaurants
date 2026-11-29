@@ -7,6 +7,11 @@ import {
   type TextRequest,
 } from '../domain/restaurantWhatsappAiTextPolicy.js';
 import type { ConversationPhase } from '../domain/restaurantWhatsappAiSessionPolicy.js';
+import {
+  AUDIO_CONSENT_NOTICE, AUDIO_RETRY_REPLY, audioConsentCommand, restaurantWhatsappAudioEnabled,
+  MAX_AUDIO_SECONDS, audioUsageCostMicros,
+} from '../domain/restaurantWhatsappAiAudioPolicy.js';
+import { createRestaurantWhatsappAiAudioPipeline, type RestaurantWhatsappAiAudioPipeline } from './RestaurantWhatsappAiAudioService.js';
 import type { ConnectionInput } from './RestaurantWhatsappAiCatalogService.js';
 import { claimRestaurantWhatsappAiInbound } from './RestaurantWhatsappAiConversationService.js';
 
@@ -50,6 +55,7 @@ type Result = {status:'REPLY';body:string} | {status:'NO_REPLY'};
  */
 export async function interpretRestaurantWhatsappAiText(
   input: ConnectionInput, body: unknown, complete?: RestaurantWhatsappAiTextCompletion,
+  audioPipeline?: RestaurantWhatsappAiAudioPipeline,
 ): Promise<Result> {
   const noReply = {status:'NO_REPLY'} as const;
   const claim = await claimRestaurantWhatsappAiInbound(input,body);
@@ -60,18 +66,54 @@ export async function interpretRestaurantWhatsappAiText(
     const finished = await claim.finish(phase);
     return canRespond && finished ? {status:'REPLY',body:reply} : noReply;
   };
-  if (claim.phase === 'HUMAN_HANDOFF') {
-    await claim.finish('HUMAN_HANDOFF');
-    return noReply;
-  }
-  if (claim.kind !== 'TEXT') return finish('AWAITING_DETAILS','Por enquanto, envie seu pedido por texto.');
-  const text = claim.readText();
-  const classification = classifyRestaurantWhatsappText(text);
-  if (classification === 'HANDOFF') return finish('HUMAN_HANDOFF',RESTAURANT_AI_HANDOFF_REPLY);
   let hold: Awaited<ReturnType<typeof claim.reserveText>> = null;
+  let audioHold: Awaited<ReturnType<typeof claim.reserveAudio>> = null;
   try {
+    let text = claim.readText();
+    const command = claim.kind === 'TEXT' ? audioConsentCommand(text) : null;
+    if (command) {
+      const updated = await claim.updateAudioConsent();
+      if (claim.phase === 'HUMAN_HANDOFF') {
+        await claim.finish('HUMAN_HANDOFF');
+        return noReply;
+      }
+      if (updated === 'GRANT') return finish('AWAITING_DETAILS','Autorização registrada por 30 minutos. Pode reenviar o áudio.');
+      if (updated === 'REVOKE') return finish('AWAITING_DETAILS','Autorização de áudio revogada. Você pode continuar por texto.');
+      return finish('AWAITING_DETAILS','A transcrição de áudio não está disponível agora. Continue por texto.');
+    }
+    if (claim.phase === 'HUMAN_HANDOFF') {
+      await claim.finish('HUMAN_HANDOFF');
+      return noReply;
+    }
+    if (claim.kind === 'AUDIO' && !restaurantWhatsappAudioEnabled())
+      return finish('AWAITING_DETAILS','Por enquanto, envie seu pedido por texto.');
+    if (claim.kind === 'AUDIO' && !await claim.canUseAudio())
+      return finish('AWAITING_DETAILS',AUDIO_CONSENT_NOTICE);
     const catalog = await claim.prepareCatalog();
     if (!catalog) return finish('AWAITING_DETAILS',RESTAURANT_AI_UNAVAILABLE_REPLY);
+    if (claim.kind === 'AUDIO') {
+      const pipeline = audioPipeline || createRestaurantWhatsappAiAudioPipeline();
+      if (!pipeline) return finish('AWAITING_DETAILS',AUDIO_RETRY_REPLY);
+      const media = await claim.loadAudio();
+      if (!media) return finish('AWAITING_DETAILS',AUDIO_RETRY_REPLY);
+      const audio = await pipeline.decode(media);
+      if (!audio || !Number.isFinite(audio.seconds) || audio.seconds <= 0 ||
+          audio.seconds > MAX_AUDIO_SECONDS) return finish('AWAITING_DETAILS',AUDIO_RETRY_REPLY);
+      audioHold = await claim.reserveAudio();
+      if (!audioHold) return finish('AWAITING_DETAILS',AUDIO_RETRY_REPLY);
+      const transcription = await pipeline.transcribe(audio.wav);
+      const seconds = transcription.seconds;
+      if (seconds === null || audioUsageCostMicros(seconds) === null ||
+          seconds < audio.seconds - 1 || !await audioHold.settle(seconds)) {
+        await audioHold.markUncertain();
+        return finish('HUMAN_HANDOFF',RESTAURANT_AI_HANDOFF_REPLY);
+      }
+      audioHold = null;
+      if (!await claim.canUseAudio()) return finish('AWAITING_DETAILS',AUDIO_RETRY_REPLY);
+      text = transcription.text;
+    }
+    const classification = classifyRestaurantWhatsappText(text);
+    if (classification === 'HANDOFF') return finish('HUMAN_HANDOFF',RESTAURANT_AI_HANDOFF_REPLY);
     if (classification === 'GREETING') return finish('AWAITING_ORDER','Ola! Para consultar os produtos para retirada, envie cardapio.');
     if (classification === 'MENU') return finish('AWAITING_ORDER',renderRestaurantWhatsappAiMenu(catalog.catalog));
     const request = buildRestaurantWhatsappAiTextRequest(text,catalog.catalog);
@@ -94,6 +136,9 @@ export async function interpretRestaurantWhatsappAiText(
   } catch {
     // A network failure or missing settlement does not prove no charge.
     // If persistence itself fails, leave claim/hold intact for recovery.
+    if (audioHold) {
+      try { await audioHold.markUncertain(); } catch { return noReply; }
+    }
     if (hold) {
       try { await hold.markUncertain(); } catch { return noReply; }
     }
