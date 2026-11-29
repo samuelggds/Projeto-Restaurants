@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildRestaurantWhatsappAiTextRequest, parseRestaurantWhatsappAiTextIntent } from './restaurantWhatsappAiTextPolicy.js';
 import { safeRestaurantWhatsappMenuName, estimateRestaurantWhatsappTextMicros } from './restaurantWhatsappAiPolicy.js';
-import { parseCartCommand } from './restaurantWhatsappAiCartPolicy.js';
+import { newCartToken, parseCartCommand } from './restaurantWhatsappAiCartPolicy.js';
 
 const menu = [{ref:1,name:'Pizza especial',priceCents:3000}];
 const canary = 'TEST_SECRET_CANARY_123';
@@ -60,9 +60,10 @@ test('AI security: model output cannot introduce privileges, prices, secrets or 
 });
 
 test('AI security: cart grammar and usage limits reject unsafe inputs', () => {
-  assert.deepEqual(parseCartCommand('confirmar c123456789abc'),{kind:'CONFIRM',token:'c123456789abc'});
-  assert.deepEqual(parseCartCommand('confirmar c123456789abc paid true'),{kind:'HELP'});
-  assert.deepEqual(parseCartCommand('quantidade c123456789abc 1 999'),{kind:'HELP'});
+  const revision = newCartToken('c');
+  assert.deepEqual(parseCartCommand('confirmar '+revision),{kind:'CONFIRM',token:revision});
+  assert.deepEqual(parseCartCommand('confirmar '+revision+' paid true'),{kind:'HELP'});
+  assert.deepEqual(parseCartCommand('quantidade '+revision+' 1 999'),{kind:'HELP'});
   assert.equal(parseCartCommand('executar SQL'),null);
   assert.equal(estimateRestaurantWhatsappTextMicros(6001,1),null);
   assert.equal(estimateRestaurantWhatsappTextMicros(1,401),null);
