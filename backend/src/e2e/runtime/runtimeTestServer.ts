@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createInterface } from 'node:readline';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { Server } from 'socket.io';
@@ -40,6 +41,43 @@ fixture.get(
   }),
   (_req, res) => res.json({ ok: true }),
 );
+// Only the isolated loopback E2E process exposes this diagnostic; production app is unchanged.
+const measurePerformance = process.env.RUNTIME_TEST_PERFORMANCE === 'true';
+const loopDelay = measurePerformance ? monitorEventLoopDelay({ resolution: 10 }) : null;
+let previousUtilization = performance.eventLoopUtilization();
+loopDelay?.enable();
+if (loopDelay) {
+  fixture.post('/__runtime/performance', (req, res) => {
+    const collect = req.query.gc === '1';
+    if (collect) {
+      // Explicit GC only at quiescent checkpoints, never in the measured workload.
+      if (typeof global.gc !== 'function') {
+        res.status(503).json({ error: 'GC unavailable in performance fixture' });
+        return;
+      }
+      global.gc();
+      global.gc();
+    }
+    const utilization = performance.eventLoopUtilization(previousUtilization);
+    previousUtilization = performance.eventLoopUtilization();
+    const ms = (ns: number) => Math.round(ns / 1e6 * 100) / 100;
+    const snapshot = {
+      pid: process.pid,
+      memory: process.memoryUsage(),
+      cpu: process.cpuUsage(),
+      eventLoop: {
+        samples: loopDelay.count,
+        p95Ms: ms(loopDelay.percentile(95)),
+        p99Ms: ms(loopDelay.percentile(99)),
+        maxMs: ms(loopDelay.max),
+        utilization: utilization.utilization,
+      },
+      gc: collect,
+    };
+    loopDelay.reset();
+    res.json(snapshot);
+  });
+}
 fixture.use(app);
 const server = http.createServer(fixture);
 const io = new Server(server, { transports: ['websocket'], maxHttpBufferSize: 64 * 1024 });
@@ -58,6 +96,7 @@ let closing = false;
 async function close() {
   if (closing) return;
   closing = true;
+  loopDelay?.disable();
   await relay.stop();
   io.disconnectSockets(true);
   await new Promise<void>((resolve) => io.close(() => resolve()));

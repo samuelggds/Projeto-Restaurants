@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 
-export async function startRuntimeTestProcess() {
+export async function startRuntimeTestProcess(options: { performanceMetrics?: boolean } = {}) {
   // Only synthetic test credentials enter children; owner and integration keys do not.
   const env: NodeJS.ProcessEnv = {};
   for (const name of [
@@ -28,9 +28,16 @@ export async function startRuntimeTestProcess() {
     DATABASE_CONNECTION_LIMIT: '10',
     ALLOW_GLOBAL_PAYMENT_FALLBACK: 'false',
   });
+  if (options.performanceMetrics) {
+    env.RUNTIME_TEST_PERFORMANCE = 'true';
+    // The single loopback load generator is not equivalent to distinct customer IPs.
+    // Keep rate limiting enabled, but raise its fixture-only ceiling to measure the API/DB.
+    env.RATE_LIMIT_MAX_REQUESTS = '1000000';
+  }
   const child = spawn(
     process.execPath,
     [
+      ...(options.performanceMetrics ? ['--expose-gc'] : []),
       '--require',
       './scripts/nodeOsUserInfoFallback.cjs',
       '--import',
