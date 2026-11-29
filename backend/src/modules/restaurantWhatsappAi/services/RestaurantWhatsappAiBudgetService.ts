@@ -137,3 +137,25 @@ export async function settleRestaurantWhatsappAiText(identity: RequestIdentity, 
     return true;
   });
 }
+
+/** Used only while recovering the expired, locked conversation. No credit is
+ * refunded and no provider request is retried; global pause survives months.
+ */
+export async function abandonRestaurantWhatsappAiText(db: TenantDbClient, identity: RequestIdentity) {
+  await lockBudget(db);
+  const { restaurantId, eventKey } = identity;
+  const [row] = await db.$queryRaw<ReservationRow[]>`
+    SELECT "period", "status", "reservedMicros", "chargedMicros"
+    FROM "RestaurantWhatsappAiReservation"
+    WHERE "restaurantId" = ${restaurantId} AND "eventKey" = ${eventKey} FOR UPDATE
+  `;
+  if (!row || row.status === 'SETTLED') return;
+  await db.$executeRaw`
+    UPDATE "RestaurantWhatsappAiReservation" SET "status" = 'UNCERTAIN', "updatedAt" = CURRENT_TIMESTAMP
+    WHERE "restaurantId" = ${restaurantId} AND "eventKey" = ${eventKey} AND "status" = 'HELD'
+  `;
+  const blocked = await db.$executeRaw`
+    UPDATE "RestaurantWhatsappAiPlatformBudget" SET "blocked" = true WHERE "period" = ${row.period}
+  `;
+  if (blocked !== 1) throw new Error('Inconsistent expired WhatsApp AI reservation.');
+}

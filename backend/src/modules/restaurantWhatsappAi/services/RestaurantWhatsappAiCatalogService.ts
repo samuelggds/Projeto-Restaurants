@@ -101,12 +101,12 @@ async function loadCatalog(restaurantId: number) {
  * to the model. Only the explicit catalog DTO may be used as model context.
  * Each quote is bound to this exact catalog snapshot and provider connection.
  */
-export async function prepareRestaurantWhatsappAiCatalog(input: ConnectionInput) {
+export async function prepareRestaurantWhatsappAiCatalog(input: ConnectionInput, expectedRestaurantId?: number) {
   // Copy primitive credentials so later mutation of the caller object cannot
   // change the restaurant binding of the returned closure.
   const binding = { instanceName: input.instanceName, webhookToken: input.webhookToken };
   const restaurantId = await authorizeRestaurantWhatsappAiConnection(binding);
-  if (restaurantId === null) return null;
+  if (restaurantId === null || (expectedRestaurantId !== undefined && restaurantId !== expectedRestaurantId)) return null;
   const entries = await loadCatalog(restaurantId);
   if (!entries?.length) return null;
   const catalog: CatalogEntry[] = entries.map(({ ref, name, priceCents }) => ({ ref, name, priceCents }));

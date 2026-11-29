@@ -78,3 +78,46 @@ table holds aggregate amounts only, with no customer or restaurant identifiers.
   value is committed. Existing webhook, worker behavior, customer ordering and
   commercial AI remain unchanged. Do not enable a live pilot until remaining
   security, budget and recovery gates have passed.
+
+
+## Increment 3 — bounded text interpretation and interrupted claims
+
+- The internal interpreter connects the authenticated session claim, public
+  catalog, strict selection parser, existing quote service and credit
+  reservation to an OpenAI Chat Completions adapter for GPT-6 Luna. There is
+  no registered webhook, worker or external message delivery. The adapter
+  is never executed by the current production path.
+- Greeting, catalog presentation, missing/unsupported order details and
+  private-data rejection use deterministic messages. Unknown words and
+  unsupported modifiers require clarification; this intentionally sacrifices
+  linguistic coverage in the first pilot. Only bounded canonical grammar,
+  small quantities and terms from authorized public candidate product names
+  are projected into the model input; no raw chat, history, prices, phone,
+  address, tenant IDs, provider token or internal IDs are sent. Product labels
+  are public catalog data, still untrusted; the model has no tools.
+- Standard service tier, fixed model, store=false, no retries, no custom
+  provider URL, 15-second timeout, 400 completion tokens and conservative
+  input-size bound. Reserve before calling; settle usage even if the model's
+  JSON is invalid. Missing/invalid usage, unexpected model/tier or failure
+  retain the hold and pause inference. No real paid call is part of the tests.
+  Store=false does not itself guarantee provider zero data retention.
+- Model output is limited to a preliminary pickup quote or a bounded
+  clarification enum. The backend validates references/quantities and
+  rechecks price and availability. The deterministic reply explicitly says
+  no order or payment was created. It is a draft, not a delivery record.
+- A new authenticated message can recover an expired active claim. Old
+  capability is invalidated, held credit becomes uncertain, session goes to
+  sticky human handoff, and no request is retried. An expired claim with no
+  reservation is also moved to handoff. The old provider result cannot
+  automatically release an uncertain reservation. Recovery does not scan
+  other tenants or run a background job.
+- Required before real activation: audited reconciliation of uncertain holds
+  (including zero or greater-than-hold costs and safe global unpause), an
+  authenticated operator recovery workflow, durable inbox/outbox and sender
+  revalidation, retention/purge, provider billing verification, consent and
+  live staging evaluation. No automatic release of uncertain funds. Audio,
+  multi-turn cart, delivery, orders, payment and admin UI remain pending.
+- Added unit coverage and disposable PostgreSQL E2E with a fake completion:
+  same phone and provider ID across tenants, deterministic no-model paths,
+  refusal of injected action fields, budget settlement, privacy checks,
+  interruption and global pause. No change to the commercial assistant.
