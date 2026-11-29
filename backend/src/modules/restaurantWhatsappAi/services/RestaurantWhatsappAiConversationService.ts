@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { withTenantDbContext, type TenantDbClient } from '../../../database/tenantDbContext.js';
-import { authorizeRestaurantWhatsappAiConnection, type ConnectionInput } from './RestaurantWhatsappAiCatalogService.js';
+import { authorizeRestaurantWhatsappAiConnection, prepareRestaurantWhatsappAiCatalog, type ConnectionInput } from './RestaurantWhatsappAiCatalogService.js';
 import {
   CONVERSATION_IDLE_MINUTES,
   deriveRestaurantWhatsappAiKeys,
@@ -9,7 +9,7 @@ import {
   type ConversationPhase,
 } from '../domain/restaurantWhatsappAiSessionPolicy.js';
 import { isRestaurantWhatsappAiPilotEnabled } from '../domain/restaurantWhatsappAiPolicy.js';
-import { reserveRestaurantWhatsappAiText, settleRestaurantWhatsappAiText } from './RestaurantWhatsappAiBudgetService.js';
+import { reserveRestaurantWhatsappAiText, settleRestaurantWhatsappAiText, abandonRestaurantWhatsappAiText } from './RestaurantWhatsappAiBudgetService.js';
 
 type SessionRow = {
   phase: ConversationPhase; activeEventKey: string | null; lastMessageAt: bigint; expired: boolean;
@@ -72,8 +72,26 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
       WHERE "restaurantId" = ${restaurantId} AND "eventKey" = ${eventKey}
     `;
     if (duplicate) return { status: 'DUPLICATE' } as const;
-    if (session.activeEventKey !== null) return { status: 'BUSY' } as const;
     if (BigInt(inbound.timestamp) < session.lastMessageAt) return { status: 'STALE' } as const;
+    let recovered = false;
+    if (session.activeEventKey !== null) {
+      if (!session.expired) return { status: 'BUSY' } as const;
+      // Never retry an expired claim or assume an old external request was free.
+      // Keep its reservation, invalidate the old capability, require human review.
+      await abandonRestaurantWhatsappAiText(db, { restaurantId, eventKey: session.activeEventKey });
+      const completed = await db.$executeRaw`
+        UPDATE "RestaurantWhatsappAiInbound" SET "status" = 'DONE', "completedAt" = CURRENT_TIMESTAMP
+        WHERE "restaurantId" = ${restaurantId} AND "conversationKey" = ${conversationKey}
+          AND "eventKey" = ${session.activeEventKey} AND "status" = 'PROCESSING'
+      `;
+      if (completed !== 1) throw new Error('Inconsistent expired WhatsApp AI claim.');
+      await db.$executeRaw`
+        UPDATE "RestaurantWhatsappAiConversation" SET "phase" = 'HUMAN_HANDOFF', "activeEventKey" = NULL,
+          "updatedAt" = CURRENT_TIMESTAMP
+        WHERE "restaurantId" = ${restaurantId} AND "conversationKey" = ${conversationKey}
+      `;
+      recovered = true;
+    }
     const inserted = await db.$executeRaw`
       INSERT INTO "RestaurantWhatsappAiInbound" ("restaurantId", "eventKey", "conversationKey", "kind")
       VALUES (${restaurantId}, ${eventKey}, ${conversationKey}, ${inbound.kind})
@@ -81,8 +99,8 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
     `;
     if (inserted !== 1) return { status: 'DUPLICATE' } as const;
     // Human handoff remains sticky after idle expiry until authorized release.
-    const phase: ConversationPhase = session.expired && session.phase !== 'HUMAN_HANDOFF'
-      ? 'AWAITING_ORDER' : session.phase;
+    const phase: ConversationPhase = recovered ? 'HUMAN_HANDOFF' :
+      session.expired && session.phase !== 'HUMAN_HANDOFF' ? 'AWAITING_ORDER' : session.phase;
     await db.$executeRaw`
       UPDATE "RestaurantWhatsappAiConversation" SET "activeEventKey" = ${eventKey}, "phase" = ${phase},
         "lastMessageAt" = ${BigInt(inbound.timestamp)}, "updatedAt" = CURRENT_TIMESTAMP,
@@ -96,6 +114,19 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
     status: 'CLAIMED' as const,
     phase: result.phase,
     kind: inbound.kind,
+    // Functions keep ephemeral text and tenant credentials out of serializable state.
+    readText: () => inbound.text,
+    async prepareCatalog() {
+      return prepareRestaurantWhatsappAiCatalog(binding, restaurantId);
+    },
+    async canRespond() {
+      if (await authorizeRestaurantWhatsappAiConnection(binding) !== restaurantId) return false;
+      return withTenantDbContext(restaurantId, async (db) => {
+        if (!await connectionStillActive(db, restaurantId, binding)) return false;
+        const session = await lockSession(db, identity);
+        return Boolean(session && !session.expired && session.activeEventKey === eventKey);
+      });
+    },
     async reserveText() {
       // Audio needs a separate metered transcription path.
       if (inbound.kind !== 'TEXT' || result.phase === 'HUMAN_HANDOFF' ||

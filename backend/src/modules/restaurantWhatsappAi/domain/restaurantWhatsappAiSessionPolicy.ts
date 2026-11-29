@@ -44,7 +44,9 @@ export function parseRestaurantWhatsappAiInbound(body: unknown, instance: string
   const extendedText = typeof extended.text === 'string' && extended.text.trim().length > 0;
   const audio = Object.keys(record(message.audioMessage)).length > 0;
   if (Number(plainText) + Number(extendedText) + Number(audio) !== 1) return null;
-  return { jid, messageId, timestamp, kind: audio ? 'AUDIO' as const : 'TEXT' as const };
+  // Capture only the selected message text in memory; never persist or log it.
+  const text = audio ? null : plainText ? String(message.conversation) : String(extended.text);
+  return { jid, messageId, timestamp, kind: audio ? 'AUDIO' as const : 'TEXT' as const, text };
 }
 
 export function deriveRestaurantWhatsappAiKeys(input: {
