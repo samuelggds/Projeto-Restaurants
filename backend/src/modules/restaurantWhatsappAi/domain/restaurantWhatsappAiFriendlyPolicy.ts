@@ -41,14 +41,14 @@ export function parseFriendlyIntent(value:unknown):FriendlyIntent|null {
     return {kind:'FINALIZE',mode:match[4].toLowerCase()==='retirada'?'PICKUP':'DELIVERY',
       method:match[1].toLowerCase()==='pix'?'PIX':'CASH',amountCents,name:match[5].trim()};
   }
-  if(/^(ver cardapio|cardapio|menu|montar pedido|montar cardapio)$/u.test(text))return {kind:'MENU'};
+  if(/^(ver cardapio|cardapio|menu|montar pedido|montar cardapio|me manda o cardapio|manda o cardapio|me envie o cardapio|quero ver o cardapio|tem cardapio|qual o cardapio|link do cardapio|me manda o link do cardapio)$/u.test(text))return {kind:'MENU'};
   if(/^(ver carrinho|carrinho|meu carrinho|revisar pedido)$/u.test(text))return {kind:'SHOW'};
   if(/^(sim|pode adicionar|aceito os itens|pode colocar|sim, pode adicionar)$/u.test(text))return {kind:'ACCEPT'};
   if(/^(confirmo o carrinho|confirmo os itens|tudo certo com o carrinho|sim, confirmo o carrinho)$/u.test(text))return {kind:'CONFIRM'};
   if(/^(limpar carrinho|esvaziar carrinho)$/u.test(text))return {kind:'CLEAR'};
-  if(/^(quero entrega|quero receber em casa|receber em casa|delivery)$/u.test(text))return {kind:'DELIVERY'};
-  if(/^(vou retirar|quero retirada|quero retirar|retirar no restaurante)$/u.test(text))return {kind:'PICKUP'};
-  if(/^(quero pagar por pix|quero pagar no pix|pagar por pix|vou pagar por pix|pix)$/u.test(text))return {kind:'PIX'};
+  if(/^(quero entrega|quero receber em casa|receber em casa|delivery|pra entrega|para entrega|entrega)$/u.test(text))return {kind:'DELIVERY'};
+  if(/^(vou retirar|quero retirada|quero retirar|retirar no restaurante|vou buscar ai|vou buscar|retirada)$/u.test(text))return {kind:'PICKUP'};
+  if(/^(quero pagar por pix|quero pagar no pix|pagar por pix|vou pagar por pix|pix|vou pagar no pix|no pix|por pix|pagar no pix)$/u.test(text))return {kind:'PIX'};
   if(/^(quero pagar em dinheiro|vou pagar em dinheiro|pagar em dinheiro|dinheiro)$/u.test(text))return {kind:'CASH'};
   if(/^(ja paguei|paguei|consultar meu pix|consultar pagamento|ver meu pix)$/u.test(text))return {kind:'STATUS'};
   let m=/^(?:retire|remova|tira|tirar|remover) (?:o )?item ([1-9]|10)(?:,? por favor)?$/u.exec(text);
@@ -85,9 +85,20 @@ export function resolveFriendlyCartCommand(intent:FriendlyIntent,state:CartState
   }
 }
 
-export function friendlyGreeting(name:string|null){
-  return ['Olá! 👋😊',name?'Seja bem-vindo ao *'+name+'*!':'Seja bem-vindo!',
-    'Já sabe o que vai pedir ou quer conferir nosso cardápio?','Estou por aqui para ajudar!'].join('\n\n');
+/** Accept only a canonical public tenant slug, never a URL or chat input. */
+export function friendlyMenuUrl(slug:unknown):string|null {
+  if(typeof slug!=='string'||slug.length>128||! /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(slug))return null;
+  return 'https://www.gastronexa.com.br/'+slug;
+}
+
+export function friendlyMenuLink(slug:unknown):string {
+  const url=friendlyMenuUrl(slug);
+  return url?'📲 *Confira nosso cardápio:*\n'+url:'😊 Posso mostrar as opções disponíveis por aqui.';
+}
+
+export function friendlyGreeting(name:string|null,slug?:unknown){
+  return ['Oii! 👋😊',name?'Que bom ter você por aqui! Bem-vindo ao *'+name+'*!':'Que bom ter você por aqui!',
+    friendlyMenuLink(slug),'Já sabe o que vai pedir? Me conte por mensagem e vamos montar seu pedido! 😋'].join('\n\n');
 }
 
 export function friendlyPaymentPrompt(mode:'PICKUP'|'DELIVERY',method:'PIX'|'CASH',amountCents:number){
@@ -110,7 +121,7 @@ export function friendlyFinancialReply(body:string) {
       const expiryText=Number.isFinite(expiry.getTime())
         ?expiry.toLocaleString('pt-BR',{timeZone:'America/Fortaleza',dateStyle:'short',timeStyle:'short'})+' (horário de Brasília)'
         :lines[3].slice('Validade: '.length);
-      return ['✅ *Pedido registrado!*','💳 *Pagamento via Pix*','💰 *Total: '+lines[0].slice('Pedido registrado. Pagamento Pix pendente. Total: '.length)+'*',
+      return ['✅ *Pedido registrado!*','💚 *Pagamento via Pix*','💰 *Total: '+lines[0].slice('Pedido registrado. Pagamento Pix pendente. Total: '.length)+'*',
         'Pix copia e cola:',lines[2],'⏳ Validade: '+expiryText,'Copie o código e pague pelo aplicativo do seu banco.',
         'Assim que o pagamento for confirmado, seu pedido poderá seguir para a cozinha! 🍽️','Para consultar, diga "já paguei".'].join('\n\n');
     }
