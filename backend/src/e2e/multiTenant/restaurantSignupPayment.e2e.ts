@@ -179,22 +179,138 @@ test('dono pode converter o cadastro antigo em teste grátis e pagamento tardio 
     assert.deepEqual(result.data, { requestId: id, status: 'PENDING', trialDays: 15 });
   assert.equal((await post('checkout')).response.status, 410);
   const paymentId = '90409';
+  let refunded = 49.9;
+  let unavailable = true;
+  let processing = false;
+  let providerStatus = 'approved';
+  let currency = 'BRL';
   t.mock.method(signupGateway, 'get', async () => ({
     id: Number(paymentId),
-    status: 'approved',
+    status: providerStatus,
     transaction_amount: 149.9,
-    currency_id: 'BRL',
+    transaction_amount_refunded: refunded,
+    refunds: processing ? [{ status: 'in_process' }] : [],
+    currency_id: currency,
     external_reference: 'restaurant-signup:' + id,
     metadata: { signup_request_id: id },
     live_mode: true,
   }));
-  const refund = t.mock.method(signupGateway, 'refund', async () => ({}));
+  const refund = t.mock.method(
+    signupGateway,
+    'refund',
+    async (externalId: string, balance?: number) => {
+      assert.equal(externalId, paymentId);
+      assert.equal(balance, 10000);
+      if (unavailable) throw new Error('Provedor temporariamente indisponível');
+      processing = true;
+      return { status: 'in_process' };
+    },
+  );
+  const records = prisma.restaurantSignupUnappliedPayment;
+  const excess = () => records.findUniqueOrThrow({ where: { paymentId } });
+  const retry = () =>
+    records.update({ where: { paymentId }, data: { nextAttemptAt: new Date(0) } });
+  await Promise.all([reconcileSignupPayment(paymentId), reconcileSignupPayment(paymentId)]);
+  assert.equal(await records.count(), 1);
+  assert.equal((await excess()).requestId, id);
+  assert.equal(refund.mock.callCount(), 0);
+  await Promise.all([drainSignupRefunds(), drainSignupRefunds()]);
+  assert.equal(refund.mock.callCount(), 1);
+  assert.equal((await excess()).refundStatus, 'FAILED');
+  // Provider identity and original quote are checked again before every retry.
+  currency = 'USD';
+  unavailable = false;
+  await retry();
+  await drainSignupRefunds();
+  assert.equal(refund.mock.callCount(), 1);
+  assert.equal((await excess()).refundStatus, 'FAILED');
+  currency = 'BRL';
+  await retry();
+  await drainSignupRefunds();
+  assert.equal(refund.mock.callCount(), 2);
+  assert.equal((await excess()).refundStatus, 'PENDING');
+  await retry();
+  await drainSignupRefunds();
+  assert.equal(refund.mock.callCount(), 2);
+  assert.equal((await excess()).refundedAt, null);
+  processing = false;
+  refunded = 149.9;
+  providerStatus = 'refunded';
+  await retry();
+  await drainSignupRefunds();
+  const confirmed = await excess();
+  assert.equal(confirmed.refundStatus, 'REFUNDED');
+  assert.equal(confirmed.nextAttemptAt, null);
+  assert.ok(confirmed.refundedAt);
   await reconcileSignupPayment(paymentId);
-  assert.equal(refund.mock.calls[0].arguments[0], paymentId);
+  assert.deepEqual((await excess()).refundedAt, confirmed.refundedAt);
+  assert.equal(refund.mock.callCount(), 2);
   const saved = await prisma.restaurantSignupRequest.findUniqueOrThrow({ where: { id } });
   assert.equal(saved.status, 'PENDING');
   assert.equal(saved.paidAt, null);
   assert.equal(saved.checkoutUrl, null);
+});
+
+test('dois pagamentos confirmados no mesmo checkout preservam o principal e devolvem o excedente uma vez', async (t) => {
+  await resetTenantE2EDatabase();
+  const id = randomUUID();
+  await prisma.restaurantSignupRequest.create({
+    data: {
+      id,
+      email: 'duplicado@example.test',
+      ownerName: 'Dona da loja',
+      restaurantName: 'Loja da esquina',
+      category: 'RESTAURANTE',
+      plan: 'BASICO',
+      whatsapp: '11999990000',
+      monthlyFee: 79.9,
+      status: 'AWAITING_PAYMENT',
+    },
+  });
+  const returned = new Set<string>();
+  const paymentIds = ['90501', '90502'];
+  t.mock.method(signupGateway, 'get', async (paymentId: string) => ({
+    id: Number(paymentId),
+    status: returned.has(paymentId) ? 'refunded' : 'approved',
+    currency_id: 'BRL',
+    transaction_amount: 79.9,
+    transaction_amount_refunded: returned.has(paymentId) ? 79.9 : 0,
+    external_reference: 'restaurant-signup:' + id,
+    metadata: { signup_request_id: id },
+    live_mode: true,
+  }));
+  const refund = t.mock.method(
+    signupGateway,
+    'refund',
+    async (paymentId: string, balance?: number) => {
+      assert.equal(balance, undefined);
+      returned.add(paymentId);
+      return { status: 'approved' };
+    },
+  );
+  await Promise.all(paymentIds.map(reconcileSignupPayment));
+  const main = await prisma.restaurantSignupRequest.findUniqueOrThrow({ where: { id } });
+  assert.ok(main.paymentReference && paymentIds.includes(main.paymentReference));
+  const duplicate = paymentIds.find((value) => value !== main.paymentReference)!;
+  const records = prisma.restaurantSignupUnappliedPayment;
+  assert.equal(await records.count(), 1);
+  assert.equal(
+    (await records.findUniqueOrThrow({ where: { paymentId: duplicate } })).refundStatus,
+    'PENDING',
+  );
+  await Promise.all([drainSignupRefunds(), drainSignupRefunds()]);
+  await Promise.all(paymentIds.map(reconcileSignupPayment));
+  await drainSignupRefunds();
+  assert.equal(refund.mock.callCount(), 1);
+  assert.deepEqual([...returned], [duplicate]);
+  assert.equal(
+    (await records.findUniqueOrThrow({ where: { paymentId: duplicate } })).refundStatus,
+    'REFUNDED',
+  );
+  const after = await prisma.restaurantSignupRequest.findUniqueOrThrow({ where: { id } });
+  assert.equal(after.status, 'PAID');
+  assert.equal(after.paymentReference, main.paymentReference);
+  assert.equal(after.refundStatus, null);
 });
 
 test('apresentação é liberada uma vez por conta administrativa mesmo com acessos concorrentes', async (t) => {

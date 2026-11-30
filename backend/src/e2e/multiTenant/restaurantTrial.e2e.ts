@@ -117,7 +117,9 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
   const app = await startTenantTestApplication();
   t.after(() => app.close());
   const post = (route: string, json: Record<string, unknown>) =>
-    apiRequest(app.baseUrl, '/restaurant-trials/' + route, undefined, { method: 'POST', json });
+    apiRequest(app.baseUrl, '/restaurant-trials/' + route, undefined, {
+      method: 'POST', json, headers: { 'x-forwarded-for': '192.0.2.22' },
+    });
   async function session(email: string) {
     const issued = await post('challenge', { email });
     assert.equal(issued.response.status, 200);

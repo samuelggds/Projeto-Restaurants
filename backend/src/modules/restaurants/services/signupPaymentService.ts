@@ -87,7 +87,9 @@ export async function reconcileSignupPayment(id: string) {
       });
       if (updated.count) await tx.trialSignupMenuAsset.deleteMany({ where: { requestId: row.id } });
     });
-  } else if (isPaid(remote)) {
+    return;
+  }
+  if (isPaid(remote)) {
     await prisma.restaurantSignupRequest.updateMany({
       where: { id: row.id, status: 'AWAITING_PAYMENT', trialDays: null, paymentReference: null },
       data: {
@@ -96,13 +98,24 @@ export async function reconcileSignupPayment(id: string) {
         paidAt: new Date(remote.date_approved || Date.now()),
       },
     });
-    const saved = await prisma.restaurantSignupRequest.findUniqueOrThrow({
-      where: { id: row.id },
-      select: { paymentReference: true, trialDays: true },
+  }
+  if (remote.status !== 'approved' && !isFullyRefunded(remote)) return;
+  // The primary payment may have been won by another webhook or the free offer selected concurrently.
+  const saved = await prisma.restaurantSignupRequest.findUniqueOrThrow({
+    where: { id: row.id },
+    select: { paymentReference: true, trialDays: true },
+  });
+  if (saved.paymentReference === id || (saved.trialDays === null && !saved.paymentReference))
+    return;
+  await prisma.restaurantSignupUnappliedPayment.createMany({
+    data: [{ paymentId: id, requestId: row.id }],
+    skipDuplicates: true,
+  });
+  if (isFullyRefunded(remote)) {
+    await prisma.restaurantSignupUnappliedPayment.updateMany({
+      where: { paymentId: id, requestId: row.id, refundedAt: null },
+      data: { refundStatus: 'REFUNDED', nextAttemptAt: null, refundedAt: new Date() },
     });
-    // Old checkout links may still deliver a payment after the owner chose the free offer.
-    if (saved.trialDays !== null || (saved.paymentReference && saved.paymentReference !== id))
-      await signupGateway.refund(id);
   }
 }
 
@@ -183,9 +196,17 @@ export async function processSignupRefund(requestId: string) {
     !row.paymentReference
   )
     return;
-  const id = row.paymentReference;
+  await refundSignupBalance(row.paymentReference, row);
+  await prisma.restaurantSignupRequest.updateMany({
+    where: { id: row.id, status: 'REJECTED', refundStatus: 'FAILED' },
+    data: { refundStatus: 'PENDING' },
+  });
+}
+
+async function refundSignupBalance(id: string, quote: SignupQuote) {
   const remote = await signupGateway.get(id);
-  if (!matchesSignupPayment(remote, id, row)) throw new Error('Evidência de pagamento divergente.');
+  if (!matchesSignupPayment(remote, id, quote))
+    throw new Error('Evidência de pagamento divergente.');
   if (isFullyRefunded(remote)) return reconcileSignupPayment(id);
   if (remote.status !== 'approved') throw new Error('Pagamento indisponível para reembolso.');
   const processing = remote.refunds?.some(
@@ -197,15 +218,15 @@ export async function processSignupRefund(requestId: string) {
     throw new Error('Valor devolvido divergente.');
   if (!processing && refunded < total)
     await signupGateway.refund(id, refunded ? total - refunded : undefined);
-  await prisma.restaurantSignupRequest.updateMany({
-    where: { id: row.id, status: 'REJECTED', refundStatus: 'FAILED' },
-    data: { refundStatus: 'PENDING' },
-  });
   // Confirmation uses the paid resource independently of the refund creation response; webhooks use the same decision.
   await reconcileSignupPayment(id);
 }
 
 export async function drainSignupRefunds() {
+  await Promise.all([drainRejectedSignupRefunds(), drainUnappliedSignupRefunds()]);
+}
+
+async function drainRejectedSignupRefunds() {
   const now = new Date();
   const eligible = {
     status: 'REJECTED' as const,
@@ -230,6 +251,44 @@ export async function drainSignupRefunds() {
       await prisma.restaurantSignupRequest.updateMany({
         where: { id, status: 'REJECTED', refundStatus: { in: ['PENDING', 'FAILED'] } },
         data: { refundStatus: 'FAILED', refundNextAttemptAt: new Date(Date.now() + 10 * 60_000) },
+      });
+    }
+  }
+}
+
+async function drainUnappliedSignupRefunds() {
+  const eligible = {
+    refundStatus: { in: ['PENDING', 'FAILED'] },
+    nextAttemptAt: { lte: new Date() },
+  };
+  const due = await prisma.restaurantSignupUnappliedPayment.findMany({
+    where: eligible,
+    orderBy: { nextAttemptAt: 'asc' },
+    take: 12,
+    select: {
+      paymentId: true,
+      request: { select: { id: true, monthlyFee: true, paymentReference: true, trialDays: true } },
+    },
+  });
+  for (const { paymentId, request } of due) {
+    const lease = new Date(Date.now() + 5 * 60_000);
+    const claimed = await prisma.restaurantSignupUnappliedPayment.updateMany({
+      where: { paymentId, ...eligible },
+      data: { refundStatus: 'PENDING', nextAttemptAt: lease },
+    });
+    if (!claimed.count) continue;
+    try {
+      if (
+        paymentId === request.paymentReference ||
+        (request.trialDays === null && !request.paymentReference)
+      ) {
+        throw new Error('O pagamento não pode ser devolvido como excedente.');
+      }
+      await refundSignupBalance(paymentId, request);
+    } catch {
+      await prisma.restaurantSignupUnappliedPayment.updateMany({
+        where: { paymentId, refundedAt: null, nextAttemptAt: lease },
+        data: { refundStatus: 'FAILED', nextAttemptAt: new Date(Date.now() + 10 * 60_000) },
       });
     }
   }
