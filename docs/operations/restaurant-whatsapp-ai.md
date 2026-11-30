@@ -226,3 +226,11 @@ table holds aggregate amounts only, with no customer or restaurant identifiers.
 - New tests are mock-only with disposable PostgreSQL. No live WhatsApp
   dispatch. Durable inbox/outbox, authenticated operational activation,
   privacy review and end-to-end staging validation remain prerequisites.
+
+## Increment 7 — delivery checkout
+
+- Separate disabled-by-default delivery flag; requires checkout and existing pilot flags. Initial scope requires both pickup cart support and distance-based delivery with active ranges. Flat fee and delivery-only restaurants are not supported yet.
+- Explicit structured address text, notice of routing provider use, encrypted draft with tenant/conversation/revision AAD, five-minute logical quote validity and three routing attempts per confirmed cart revision. Not a global rate limit. Physical retention cleanup remains pending.
+- Existing routing provider and pricing service calculate distance and actual fee; no fallback price, no address or name in Luna requests. Routing provider may retain addresses under its existing policies; verify geocoding accuracy, logging and privacy before rollout. Address format validation does not prove actual existence.
+- Explicit second confirmation with cart and freight codes; cash on delivery only. Existing serializable order transaction recomputes pricing and checks cart, scope, distance and fee before consuming cart. Same idempotency namespace as pickup prevents a second order for the same revision. Existing authorized order flow stores the address for fulfillment.
+- Added unit and PostgreSQL/RLS scenarios with mocked routing. No live delivery dispatch, online payment or webhook activation. Test execution and staging validation pending.

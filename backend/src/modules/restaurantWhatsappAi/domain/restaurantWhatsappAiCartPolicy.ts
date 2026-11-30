@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { deliveryDraftSchema, MAX_DELIVERY_QUOTE_ATTEMPTS } from './restaurantWhatsappAiDeliveryPolicy.js';
 
 export const MAX_CART_LINES = 10;
 export const MAX_CART_QUANTITY = 20;
@@ -30,6 +31,8 @@ const stateSchema = z.object({
   configuration:z.object({token:token('o'),entry}).strict().nullable(),
   token:token('c'), lines:linesSchema, quote:quoteSchema.nullable(), confirmed:z.boolean(),
   proposal:z.object({token:token('p'),lines:linesSchema,quote:quoteSchema}).strict().nullable(),
+  delivery:deliveryDraftSchema.nullable().optional(),
+  deliveryAttempts:z.number().int().min(0).max(MAX_DELIVERY_QUOTE_ATTEMPTS).optional(),
 }).strict().refine(state=>!state.confirmed || (state.lines.length>0 && state.quote!==null));
 export type CartLine = z.infer<typeof lineSchema>;
 export type CartQuote = z.infer<typeof quoteSchema>;

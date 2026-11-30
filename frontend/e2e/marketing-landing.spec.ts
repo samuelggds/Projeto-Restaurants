@@ -333,9 +333,21 @@ test('vitrine conclui um pedido fictício com cupom, endereço, Pix e percurso d
   const store = page.getByRole('dialog', { name: 'Braseiro Burger' }).frameLocator('iframe');
   await store.getByRole('button', { name: 'Ver detalhes de Brasa Bacon' }).first().click();
   const detail = store.getByRole('dialog', { name: 'Detalhes de Brasa Bacon' });
+  const actions = detail.locator('[data-ready-product-actions]');
+  await expect(actions).toHaveCSS('position', 'fixed');
+  await expect(actions).toHaveCSS('transform', 'none');
+  await expect.poll(() => actions.evaluate((element) =>
+    Math.abs(element.getBoundingClientRect().bottom - window.innerHeight),
+  )).toBeLessThanOrEqual(1);
+  const quantity = actions.locator('[data-quantity-stepper] strong');
+  await expect(quantity).toHaveText('1');
   await detail.getByRole('button', { name: 'Aumentar quantidade' }).click();
+  await expect(quantity).toHaveText('2');
+  const add = detail.getByRole('button', { name: /Adicionar ao carrinho/ });
+  await expect(add).toContainText('59,80');
   await detail.getByPlaceholder(/retirar um ingrediente/).fill('Molho separado');
-  await detail.getByRole('button', { name: /Adicionar ao carrinho/ }).click();
+  await expect(quantity).toHaveText('2');
+  await add.click();
   const flight = store.locator('[data-cart-fly-preview]');
   await expect(flight.locator('img')).toHaveAttribute('src', /burger.webp$/);
   await expect(flight).toHaveCount(0);
