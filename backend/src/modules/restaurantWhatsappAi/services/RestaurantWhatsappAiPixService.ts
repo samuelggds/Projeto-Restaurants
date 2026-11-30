@@ -1,6 +1,10 @@
+import { cancelBoundMercadoPagoPix } from '../../payments/providers/whatsappPixFinancialMutation.js';
+import { releaseCouponRedemptionForOrder } from '../../orders/services/couponRedemptionLifecycle.js';
+import { notifyCustomerOrderStatusChanged } from '../../../services/customerNotifier.js';
+import { matchesOrderCancellationCode, orderCancellationCode, type WhatsappOrderChange } from '../domain/restaurantWhatsappAiOrderChangePolicy.js';
 import { mercadoPagoConnectionFingerprint } from '../../restaurantSettings/services/RestaurantPaymentCredentialsService.js';
 import { searchMercadoPagoPixByReference } from '../../payments/providers/mercadoPagoClient.js';
-import { OrderStatus, PaymentMethod, OrderPaymentAttemptStatus } from '@prisma/client';
+import { OrderStatus, OrderType, OrderRefundStatus, PaymentMethod, OrderPaymentAttemptStatus } from '@prisma/client';
 import { withTenantDbContext, type TenantDbClient } from '../../../database/tenantDbContext.js';
 import { onlinePaymentExpiresAt } from '../../payments/domain/onlinePaymentPolicy.js';
 import orderPixPaymentService from '../../orders/services/OrderPixPaymentService.js';
@@ -8,7 +12,7 @@ import finalizeOrderPixPaymentService from '../../orders/services/FinalizeOrderP
 import { restoreOrderItemsStock } from '../../orders/services/restoreOrderItemsStock.js';
 import { matchesOrderPaymentEvidence } from '../../orders/utils/paymentEvidence.js';
 import { WHATSAPP_PIX_RESERVED, WHATSAPP_PIX_DISPATCHED, WHATSAPP_PIX_LINKED, WHATSAPP_PIX_MARKERS,
-  WHATSAPP_PIX_PENDING_REVIEW, WHATSAPP_PIX_UNAVAILABLE, isMercadoPagoPixId, safeWhatsappPixPayload } from '../domain/restaurantWhatsappAiPixPolicy.js';
+  WHATSAPP_PIX_PENDING_REVIEW, WHATSAPP_PIX_UNAVAILABLE, WHATSAPP_PIX_CANCEL_REQUESTED, WHATSAPP_PIX_CANCEL_PENDING, restaurantWhatsappAiPixCancellationEnabled, isMercadoPagoPixId, safeWhatsappPixPayload } from '../domain/restaurantWhatsappAiPixPolicy.js';
 
 type Keys={actor:string;key:string};
 type OrderIdentity={restaurantId:number;orderId:number;keys:Keys};
@@ -165,6 +169,7 @@ export async function consultWhatsappPix(identity:OrderIdentity,gateway:Gateway=
       const cancelled=await expireLinkedWhatsappPix(identity,paymentId,expectedMercadoPagoConnection,remote.status);
       return cancelled?'Cobrança Pix encerrada. Pedido cancelado e estoque liberado.':WHATSAPP_PIX_PENDING_REVIEW;
     }
+    if(attempt.providerStatusDetail===WHATSAPP_PIX_CANCEL_REQUESTED)return WHATSAPP_PIX_CANCEL_PENDING;
     if(order.status!==OrderStatus.PENDENTE||!order.pixExpiresAt||order.pixExpiresAt.getTime()<=Date.now()||
       !['pending','in_process'].includes(remote.status))return WHATSAPP_PIX_PENDING_REVIEW;
     const recovered=await gateway.recoverExistingPixPayment({restaurantId:identity.restaurantId,paymentId,expectedMercadoPagoConnection});
@@ -173,6 +178,7 @@ export async function consultWhatsappPix(identity:OrderIdentity,gateway:Gateway=
       recovered.externalReference!==remote.externalReference||Number(recovered.totalAmount)!==Number(order.total)||
       recovered.isApproved||!['pending','in_process'].includes(recovered.status))return WHATSAPP_PIX_PENDING_REVIEW;
     const fresh=await withTenantDbContext(identity.restaurantId,db=>load(db,identity));
+    if(fresh?.attempt.providerStatusDetail===WHATSAPP_PIX_CANCEL_REQUESTED)return WHATSAPP_PIX_CANCEL_PENDING;
     if(!fresh||fresh.order.paid||fresh.order.status!==OrderStatus.PENDENTE||fresh.order.pixPaymentId!==paymentId||
       !fresh.order.pixExpiresAt||fresh.order.pixExpiresAt.getTime()<=Date.now())return WHATSAPP_PIX_PENDING_REVIEW;
     return ['Pedido registrado. Pagamento Pix pendente. Total: '+money(order.total),
@@ -185,6 +191,8 @@ export async function consultWhatsappPix(identity:OrderIdentity,gateway:Gateway=
  * remote evidence. CAS of attempt and order plus stock restoration are atomic. */
 export async function expireUndispatchedWhatsappPix(identity:OrderIdentity,now:Date){
   return withTenantDbContext(identity.restaurantId,async db=>{
+    await db.$queryRaw`SELECT "id" FROM "Order" WHERE "id"=${identity.orderId}
+      AND "restaurantId"=${identity.restaurantId} FOR UPDATE`;
     const current=await load(db,identity);
     if(!current||current.order.paid||current.order.status!==OrderStatus.PENDENTE||current.order.pixPaymentId||
        current.attempt.providerStatus!==WHATSAPP_PIX_RESERVED||!current.attempt.expiresAt||current.attempt.expiresAt>now)return false;
@@ -205,7 +213,7 @@ export async function expireUndispatchedWhatsappPix(identity:OrderIdentity,now:D
 // Only invoked with server-verified terminal gateway evidence. Lock order
 // first (same order as the finalizer) and atomically close attempt + stock.
 async function expireLinkedWhatsappPix(identity:OrderIdentity,paymentId:string,connection:string,remoteStatus:string){
-  return withTenantDbContext(identity.restaurantId,async db=>{
+  const result=await withTenantDbContext(identity.restaurantId,async db=>{
     await db.$queryRaw`SELECT "id" FROM "Order" WHERE "id"=${identity.orderId}
       AND "restaurantId"=${identity.restaurantId} FOR UPDATE`;
     const current=await load(db,identity);
@@ -224,6 +232,122 @@ async function expireLinkedWhatsappPix(identity:OrderIdentity,paymentId:string,c
       data:{status:OrderStatus.CANCELADO}});
     if(changed.count!==1)throw new Error('Order changed concurrently.');
     await restoreOrderItemsStock(db,order);
-    return true;
+    if(current.attempt.providerStatusDetail===WHATSAPP_PIX_CANCEL_REQUESTED){
+      const cancelled=await auditCustomerPixCancellation(db,identity.restaurantId,identity.orderId);
+      return {cancelled};
+    }
+    return {cancelled:null};
   });
+  if(!result)return false;
+  if(result.cancelled){
+    const { publishWhatsappOrderCancellation }=await import('./RestaurantWhatsappAiOrderChangeService.js');
+    await publishWhatsappOrderCancellation(result.cancelled);
+  }
+  return true;
+}
+
+export type PixCancellationDispatch={identity:OrderIdentity;paymentId:string;connection:string;totalCents:number};
+const cancelledBody='✅ *Pedido cancelado!*\n\nO Pix anterior foi encerrado. Para montar um novo pedido, envie "ver cardápio". 😊';
+const blockedBody='Este Pix precisa ser conferido por um atendente. Não cancelei o pedido nem confirmei estorno. Não faça outro pagamento.';
+
+async function auditCustomerPixCancellation(db:TenantDbClient,restaurantId:number,orderId:number){
+  await releaseCouponRedemptionForOrder(orderId,restaurantId,db);
+  const order=await db.order.findFirstOrThrow({where:{id:orderId,restaurantId},include:{
+    user:{select:{name:true,phone:true}},restaurant:{select:{name:true,whatsapp:true}},
+  }});
+  await db.auditLog.create({data:{restaurantId,userId:order.userId,action:'WHATSAPP_CUSTOMER_CANCELLED_ORDER',
+    resource:'Order:'+orderId,result:'SUCCESS',metadata:{source:'RESTAURANT_WHATSAPP_AI',previousStatus:'PENDENTE',paymentMethod:'PIX'}}});
+  await notifyCustomerOrderStatusChanged({restaurantId,customerPhone:order.user?.phone,customerName:order.user?.name,
+    restaurantName:order.restaurant.name,restaurantWhatsapp:order.restaurant.whatsapp,orderId,publicId:order.publicId,
+    orderType:order.type,status:OrderStatus.CANCELADO},db);
+  return {id:order.id,restaurantId,userId:order.userId,type:order.type,updatedAt:order.updatedAt};
+}
+
+/** Runs only inside the authenticated active claim with the order row locked. */
+export async function prepareWhatsappPixCancellation(db:TenantDbClient,scope:{restaurantId:number;conversationKey:string},
+  orderId:number,actor:string,command:WhatsappOrderChange){
+  const {restaurantId,conversationKey}=scope;
+  if(!restaurantWhatsappAiPixCancellationEnabled())return {body:blockedBody};
+  const order=await db.order.findFirst({where:{
+    id:orderId,restaurantId,creationActor:actor,creationRequestKey:{not:null},
+    createdAt:{gte:new Date(Date.now()-24*60*60_000)},type:{in:[OrderType.RETIRADA,OrderType.DELIVERY]},
+    whatsappPixCheckout:true,paymentMethod:PaymentMethod.PIX,payOnDelivery:false,status:OrderStatus.PENDENTE,
+    paid:false,paidAt:null,refundStatus:OrderRefundStatus.NOT_REQUESTED,
+    tableSessionId:null,tableId:null,participantId:null,nfcComandaId:null,assignedCourierId:null,
+    preparationStartedAt:null,readyAt:null,deliveryStartedAt:null,deliveredAt:null,
+    paymentProof:null,paymentProofImage:null,cardCheckoutSessionId:null,
+    kitchenPrintJobs:{none:{}},externalDeliveryDispatch:{is:null},externalDeliveryQuotes:{none:{}},
+  },include:{items:true}});
+  if(!order?.creationRequestKey)return {body:blockedBody};
+  const identity={restaurantId,orderId,keys:{actor,key:order.creationRequestKey}};
+  const current=await load(db,identity);
+  if(!current||await db.orderPaymentAttempt.count({where:{restaurantId,orderId}})!==1)return {body:blockedBody};
+  const payments=await db.$queryRaw<Array<{id:number}>>`SELECT "id" FROM "DeliveryPayment"
+    WHERE "restaurantId"=${restaurantId} AND "orderId"=${orderId} LIMIT 1`;
+  if(payments.length)return {body:blockedBody};
+  const attempt=current.attempt;
+  if(attempt.providerStatusDetail===WHATSAPP_PIX_CANCEL_REQUESTED)return {body:WHATSAPP_PIX_CANCEL_PENDING};
+  const reserved=attempt.status===OrderPaymentAttemptStatus.PENDING&&attempt.providerStatus===WHATSAPP_PIX_RESERVED&&
+    !order.pixPaymentId&&!attempt.providerPaymentId&&!attempt.providerOrderId;
+  const connection=attempt.whatsappPixAccountFingerprint;
+  const linked=attempt.status===OrderPaymentAttemptStatus.PROCESSING&&attempt.providerStatus===WHATSAPP_PIX_LINKED&&
+    isMercadoPagoPixId(order.pixPaymentId)&&attempt.providerPaymentId===order.pixPaymentId&&
+    Boolean(connection)&&await accountFingerprint(db,restaurantId)===connection&&attempt.providerStatusDetail===null;
+  if(!reserved&&!linked)return {body:blockedBody};
+  const totalCents=Math.round(Number(order.total)*100);
+  if(!Number.isSafeInteger(totalCents)||totalCents<=0)return {body:blockedBody};
+  const confirmation={restaurantId,conversationKey,orderId,updatedAt:order.updatedAt,totalCents};
+  if(command.kind!=='CONFIRM_CANCEL')return {body:[
+    'Tudo bem! 😊 Vamos conferir o cancelamento do seu pedido antes de montar outro.',
+    '💚 Pix: '+money(order.total),
+    'Para solicitar o cancelamento, envie por texto:',
+    'Confirmo o cancelamento '+orderCancellationCode(confirmation),
+    'O pedido ainda não foi cancelado. Se já pagou, não faça outro pagamento.',
+  ].join('\n\n')};
+  if(!matchesOrderCancellationCode(confirmation,command.code))return {body:'A confirmação mudou ou expirou. Envie "cancelar pedido" novamente.'};
+  if(reserved){
+    const changed=await db.orderPaymentAttempt.updateMany({where:{id:attempt.id,restaurantId,
+      status:OrderPaymentAttemptStatus.PENDING,providerStatus:WHATSAPP_PIX_RESERVED,providerPaymentId:null,providerOrderId:null},
+      data:{status:OrderPaymentAttemptStatus.CANCELED,finalizedAt:new Date(),providerStatusDetail:'customer_cancelled_before_dispatch'}});
+    if(changed.count!==1)return {body:blockedBody};
+    const closed=await db.order.updateMany({where:{id:orderId,restaurantId,creationActor:actor,
+      creationRequestKey:identity.keys.key,paid:false,status:OrderStatus.PENDENTE,pixPaymentId:null,updatedAt:order.updatedAt},
+      data:{status:OrderStatus.CANCELADO}});
+    if(closed.count!==1)throw new Error('Pix cancellation conflict');
+    await restoreOrderItemsStock(db,order);
+    return {body:cancelledBody,cancelled:await auditCustomerPixCancellation(db,restaurantId,orderId)};
+  }
+  if(!connection||!isMercadoPagoPixId(order.pixPaymentId))return {body:blockedBody};
+  const paymentId=order.pixPaymentId;
+  const changed=await db.orderPaymentAttempt.updateMany({where:{id:attempt.id,restaurantId,
+    status:OrderPaymentAttemptStatus.PROCESSING,providerStatus:WHATSAPP_PIX_LINKED,providerPaymentId:paymentId,
+    whatsappPixAccountFingerprint:connection,providerStatusDetail:null},
+    data:{providerStatusDetail:WHATSAPP_PIX_CANCEL_REQUESTED}});
+  if(changed.count!==1)return {body:WHATSAPP_PIX_CANCEL_PENDING};
+  await db.auditLog.create({data:{restaurantId,userId:order.userId,action:'WHATSAPP_PIX_CANCELLATION_REQUESTED',
+    resource:'Order:'+orderId,metadata:{source:'RESTAURANT_WHATSAPP_AI'}}});
+  return {body:WHATSAPP_PIX_CANCEL_PENDING,pixCancellation:{identity,paymentId,connection,totalCents} satisfies PixCancellationDispatch};
+}
+
+/** Only a fresh marker claimant may dispatch; subsequent commands reconcile by GET. */
+export async function executeWhatsappPixCancellation(dispatch:PixCancellationDispatch){
+  const {identity,paymentId,connection,totalCents}=dispatch;
+  try{
+    if(!restaurantWhatsappAiPixCancellationEnabled())return WHATSAPP_PIX_CANCEL_PENDING;
+    const ready=await withTenantDbContext(identity.restaurantId,async db=>{
+      const current=await load(db,identity);
+      return current?.order.status===OrderStatus.PENDENTE&&!current.order.paid&&current.order.pixPaymentId===paymentId&&
+        current.attempt.status===OrderPaymentAttemptStatus.PROCESSING&&current.attempt.providerStatus===WHATSAPP_PIX_LINKED&&
+        current.attempt.providerStatusDetail===WHATSAPP_PIX_CANCEL_REQUESTED&&current.attempt.providerPaymentId===paymentId&&
+        current.attempt.whatsappPixAccountFingerprint===connection&&Math.round(Number(current.order.total)*100)===totalCents&&
+        await accountFingerprint(db,identity.restaurantId)===connection;
+    });
+    if(!ready)return WHATSAPP_PIX_CANCEL_PENDING;
+    const terminal=await cancelBoundMercadoPagoPix({restaurantId:identity.restaurantId,orderId:identity.orderId,paymentId,connection,totalCents});
+    if(terminal&&await expireLinkedWhatsappPix(identity,paymentId,connection,terminal))return cancelledBody;
+    const checked=await consultWhatsappPix(identity);
+    if(checked.startsWith('Cobrança Pix encerrada.')||checked.startsWith('Pedido cancelado.'))return cancelledBody;
+    if(checked.startsWith('Pagamento confirmado pelo sistema.'))return 'O Pix foi aprovado antes de confirmar o cancelamento. Nenhum estorno foi realizado. Solicite um atendente para conferir a devolução.';
+  }catch{/* No blind retry or stock release on unknown provider state. */}
+  return WHATSAPP_PIX_CANCEL_PENDING;
 }

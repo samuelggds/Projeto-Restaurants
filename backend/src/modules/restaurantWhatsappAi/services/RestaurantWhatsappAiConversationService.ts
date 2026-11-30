@@ -7,7 +7,7 @@ import { parseFriendlyIntent, restaurantWhatsappAiFriendlyEnabled, friendlyGreet
 import { resolveFriendlyCart, type FriendlyResolution } from './RestaurantWhatsappAiCartService.js';
 import { safeRestaurantWhatsappMenuName } from '../domain/restaurantWhatsappAiPolicy.js';
 import { parseWhatsappPixCommand, restaurantWhatsappAiPixEnabled, WHATSAPP_PIX_HELP, WHATSAPP_PIX_DISABLED, WHATSAPP_PIX_UNAVAILABLE, WHATSAPP_PIX_PENDING_REVIEW } from '../domain/restaurantWhatsappAiPixPolicy.js';
-import { whatsappPixSettingsReady, hasUnresolvedWhatsappPix, registerWhatsappPixAttempt, findWhatsappPixOrder, claimWhatsappPixDispatch, dispatchWhatsappPix, consultWhatsappPix } from './RestaurantWhatsappAiPixService.js';
+import { executeWhatsappPixCancellation, whatsappPixSettingsReady, hasUnresolvedWhatsappPix, registerWhatsappPixAttempt, findWhatsappPixOrder, claimWhatsappPixDispatch, dispatchWhatsappPix, consultWhatsappPix } from './RestaurantWhatsappAiPixService.js';
 import { getDeliveryRoutingProvider } from '../../orders/services/GetDeliveryRoutingProvider.js';
 import { cartFingerprint } from '../domain/restaurantWhatsappAiCartPolicy.js';
 import { parseDeliveryQuoteCommand, parseDeliveryFinalizeCommand, restaurantWhatsappAiDeliveryEnabled, DELIVERY_DISABLED, DELIVERY_HELP, DELIVERY_FINALIZE_HELP, DELIVERY_UNAVAILABLE } from '../domain/restaurantWhatsappAiDeliveryPolicy.js';
@@ -189,6 +189,10 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
         });
         if(!response)return FRIENDLY_STALE;
         if(response.cancelled)await publishWhatsappOrderCancellation(response.cancelled);
+        if(response.pixCancellation){
+          if(!await capability.canRespond())return WHATSAPP_PIX_PENDING_REVIEW;
+          return executeWhatsappPixCancellation(response.pixCancellation);
+        }
         return response.body;
       }
       const intent=parseFriendlyIntent(customerText);
@@ -345,6 +349,7 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
           if(session.phase==='HUMAN_HANDOFF')return null;
           const existing=await db.order.findFirst({where:{restaurantId,creationActor:keys.actor,creationRequestKey:keys.key},select:{id:true}});
           if(existing)return {kind:'EXISTS'} as const;
+          if(await hasUnresolvedWhatsappPix(db,restaurantId,keys.actor))return null;
           const delivery=await readConfirmedWhatsappDelivery(db,identity,command.token,command.code);
           return delivery?{kind:'DELIVERY',delivery} as const:null;
         });
@@ -363,6 +368,7 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
               !await connectionStillActive(db,restaurantId,binding))throw new OrderRequestError('Checkout indisponível.');
           const session=await lockSession(db,identity);
           if(!session||session.expired||session.activeEventKey!==eventKey||session.phase==='HUMAN_HANDOFF'||
+              await hasUnresolvedWhatsappPix(db,restaurantId,keys.actor)||
               !await validateAndConsumeWhatsappDelivery(db,identity,expected,pricing))throw new OrderRequestError('Cotação de entrega desatualizada.');
         });
         if(order.restaurantId!==restaurantId||order.type!==OrderType.DELIVERY||order.paid||
@@ -384,6 +390,7 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
           select:{id:true},
         });
         if (existing) return {kind:'EXISTS'} as const;
+        if(await hasUnresolvedWhatsappPix(db,restaurantId,keys.actor))return null;
         const state = await readConfirmedPickupCart(db,identity,command.token);
         return state ? {kind:'CART',state} as const : null;
       });
@@ -403,6 +410,7 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
               !await connectionStillActive(db,restaurantId,binding)) throw new OrderRequestError('Checkout indisponível.');
           const session = await lockSession(db,identity);
           if (!session || session.expired || session.activeEventKey !== eventKey || session.phase === 'HUMAN_HANDOFF' ||
+              await hasUnresolvedWhatsappPix(db,restaurantId,keys.actor)||
               !await validateAndConsumeConfirmedPickupCart(db,identity,state,pricing))
             throw new OrderRequestError('Cotação desatualizada.');
         });

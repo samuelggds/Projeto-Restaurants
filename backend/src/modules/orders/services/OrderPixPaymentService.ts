@@ -1205,6 +1205,8 @@ class OrderPixPaymentService {
         ? ((response as { body?: unknown }).body ?? response)
         : {};
     const paymentData = payment as PixPaymentPayload;
+    if(expectedMercadoPagoConnection&&String(paymentData.id??'')!==parsedPaymentId.rawPaymentId)
+      throw new Error('Pix evidence payment ID mismatch.');
     const status = this.normalizePaymentStatus(paymentData?.status);
     const amount = Number(paymentData?.transaction_amount);
     const metadataRestaurantId = String(paymentData?.metadata?.restaurant_id || '').trim();
