@@ -27,7 +27,7 @@ const grammar = new Set([
 ]);
 const quantityWords = new Set(['um','uma','dois','duas','tres','quatro','cinco','seis','sete','oito','nove','dez']);
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase();
-const words = (value: string) => normalize(value).match(/[a-z0-9]+/gu) || [];
+const words = (value: string): string[] => normalize(value).match(/[a-z0-9]+/gu) || [];
 const quantity = (word: string) => /^(?:[1-9]|10)$/u.test(word) || quantityWords.has(word);
 
 /** No raw message/history enters the provider request. Every token is rebuilt

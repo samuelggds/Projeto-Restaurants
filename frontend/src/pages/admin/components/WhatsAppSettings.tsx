@@ -431,11 +431,11 @@ export function WhatsAppSettings({ settings, update }: Props) {
             <header className="card-heading"><span className="step"><Bot size={18} /></span><div><h3>Assistente de WhatsApp</h3><p>Personalize o atendimento inteligente deste restaurante.</p></div></header>
             <label className="ai-row">
               <span><b>Atendimento automático</b><small>Desative para assumir o atendimento das conversas manualmente.</small></span>
-              <input type="checkbox" role="switch" className="switch" checked={settings.whatsappAiEnabled} onChange={(event) => update('whatsappAiEnabled', event.target.checked)} />
+              <input type="checkbox" role="switch" className="switch" name="whatsappAiEnabled" aria-label="Atendimento automático" checked={settings.whatsappAiEnabled} onChange={(event) => update('whatsappAiEnabled', event.target.checked)} />
             </label>
             <label className="ai-row">
               <span><b>Simular digitação</b><small>Humanizar o tempo de resposta.</small></span>
-              <input type="checkbox" role="switch" className="switch" checked={settings.whatsappAiTypingEnabled} disabled={!settings.whatsappAiEnabled} onChange={(event) => update('whatsappAiTypingEnabled', event.target.checked)} />
+              <input type="checkbox" role="switch" className="switch" name="whatsappAiTypingEnabled" aria-label="Simular digitação" checked={settings.whatsappAiTypingEnabled} disabled={!settings.whatsappAiEnabled} onChange={(event) => update('whatsappAiTypingEnabled', event.target.checked)} />
             </label>
             <label className="ai-delay">
               <span><b>Intervalo mínimo de resposta</b><strong>{settings.whatsappAiMinDelaySeconds}s</strong></span>
