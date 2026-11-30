@@ -1,3 +1,4 @@
+import { drainRestaurantWhatsappAiTransport } from '../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiTransportService.js';
 import billingJob from '../modules/billing/jobs/BillingJob.js';
 import auditRetentionJob from '../modules/audit/jobs/AuditRetentionJob.js';
 import reconcileMercadoPagoInvoicesService from '../modules/billing/services/ReconcileMercadoPagoInvoicesService.js';
@@ -115,6 +116,17 @@ export function createJobDefinitions(env: Environment = process.env): JobDefinit
       failureBackoffMs: 10_000,
       runOnStart: true,
       execute: () => drainNotificationOutbox(),
+    },
+    {
+      key: 'restaurant-whatsapp-ai.transport',
+      description: 'Recebimento e resposta isolada da IA de WhatsApp',
+      runtime: 'worker',
+      schedule: { kind: 'interval', intervalMs: 10_000 },
+      leaseDurationMs: 240_000,
+      successCooldownMs: 5_000,
+      failureBackoffMs: 10_000,
+      runOnStart: true,
+      execute: () => drainRestaurantWhatsappAiTransport(),
     },
     {
       key: 'ai.product-image-batches',

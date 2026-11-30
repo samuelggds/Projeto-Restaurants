@@ -447,7 +447,7 @@ export function WhatsAppSettings({ settings, update }: Props) {
               <label><input type="radio" name="whatsappAiHours" checked={!settings.whatsappAiBusinessHoursOnly} onChange={() => update('whatsappAiBusinessHoursOnly', false)} />24 horas por dia</label>
               <label><input type="radio" name="whatsappAiHours" checked={settings.whatsappAiBusinessHoursOnly} onChange={() => update('whatsappAiBusinessHoursOnly', true)} />Somente no horário do restaurante</label>
             </fieldset>
-            <small className="help">Salve as configurações para aplicar as preferências. O atendimento inteligente depende da conexão do WhatsApp e da liberação do recurso. A digitação e o intervalo serão aplicados quando o envio inteligente estiver disponível. Os avisos de pedidos existentes são independentes.</small>
+            <small className="help">Salve as configurações para aplicar as preferências. O atendimento inteligente depende da conexão do WhatsApp e da liberação do recurso. A digitação e o intervalo serão usados no envio inteligente; o processamento da fila pode acrescentar alguns segundos. Os avisos de pedidos existentes são independentes.</small>
           </section>
 
           <section className="card">

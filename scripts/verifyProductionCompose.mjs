@@ -137,6 +137,7 @@ for (const name of ['backend', 'worker']) {
   assert.equal(env.RESTAURANT_WHATSAPP_AI_DELIVERY_ENABLED, 'false');
   assert.equal(env.RESTAURANT_WHATSAPP_AI_PIX_ENABLED, 'false');
   assert.equal(env.RESTAURANT_WHATSAPP_AI_FRIENDLY_ENABLED, 'false');
+  assert.equal(env.RESTAURANT_WHATSAPP_AI_TRANSPORT_ENABLED, 'false');
   for (const key of [
     'RESTAURANT_WHATSAPP_AI_PILOT_IDS',
     'RESTAURANT_WHATSAPP_AI_IDENTITY_KEY',

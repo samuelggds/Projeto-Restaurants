@@ -246,12 +246,12 @@ function instanceToken(row: ConnectionRow) {
 
 async function evolutionRequest(
   path: string,
-  options: { method?: string; body?: unknown; apiKey?: string } = {},
+  options: { method?: string; body?: unknown; apiKey?: string; timeoutMs?: number } = {},
 ) {
   const response = await fetch(`${evolutionBaseUrl()}${path}`, {
     method: options.method || 'GET',
     redirect: 'error',
-    signal: AbortSignal.timeout(12_000),
+    signal: AbortSignal.timeout(options.timeoutMs ?? 12_000),
     headers: {
       apikey: options.apiKey || globalApiKey(),
       'Content-Type': 'application/json',
@@ -676,6 +676,49 @@ export async function sendTenantEvolutionTextMessage(input: {
   return { sent: true, provider: 'evolution' } as const;
 }
 
+/** Strict AI transport: never fall back to another instance/provider. */
+export async function sendTenantEvolutionAiReply(input: {
+  restaurantId: number; instanceName: string; webhookToken: string; jid: string; message: string;
+}) {
+  const { authorizeRestaurantWhatsappAiConnection } = await import('../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiCatalogService.js');
+  const { restaurantWhatsappAiTransportEnabled, responseDelayMs } = await import('../modules/restaurantWhatsappAi/domain/restaurantWhatsappAiTransportPolicy.js');
+  if (!restaurantWhatsappAiTransportEnabled(input.restaurantId) ||
+      !/^55[1-9]\d{9,10}@s\.whatsapp\.net$/u.test(input.jid) ||
+      !input.message.trim() || Buffer.byteLength(input.message, 'utf8') > 32_000) return false;
+  const binding = { instanceName: input.instanceName, webhookToken: input.webhookToken };
+  if (await authorizeRestaurantWhatsappAiConnection(binding) !== input.restaurantId) return false;
+  const preferences = await prisma.restaurantSettings.findUnique({
+    where: { restaurantId: input.restaurantId },
+    select: { whatsappAiEnabled: true, whatsappAiTypingEnabled: true, whatsappAiMinDelaySeconds: true },
+  });
+  if (!preferences?.whatsappAiEnabled) return false;
+  const delay = responseDelayMs(preferences.whatsappAiMinDelaySeconds);
+  // Without typing, wait locally before dispatch and recheck the current tenant.
+  if (!preferences.whatsappAiTypingEnabled && delay > 0)
+    await new Promise<void>(resolve => setTimeout(resolve, delay));
+  if (!restaurantWhatsappAiTransportEnabled(input.restaurantId) ||
+      await authorizeRestaurantWhatsappAiConnection(binding) !== input.restaurantId) return false;
+  const row = await readConnectionByRestaurant(input.restaurantId);
+  if (!row || row.restaurantId !== input.restaurantId || row.provider !== 'EVOLUTION' ||
+      row.status !== 'CONNECTED' || row.externalInstanceId !== input.instanceName ||
+      !secretMatches(input.webhookToken, row.webhookSecretHash)) return false;
+  const current = await prisma.restaurantSettings.findUnique({
+    where: { restaurantId: input.restaurantId },
+    select: { whatsappAiEnabled: true, whatsappAiTypingEnabled: true, whatsappAiMinDelaySeconds: true },
+  });
+  if (!current?.whatsappAiEnabled ||
+      current.whatsappAiTypingEnabled !== preferences.whatsappAiTypingEnabled ||
+      current.whatsappAiMinDelaySeconds !== preferences.whatsappAiMinDelaySeconds) return false;
+  // Evolution v2 sendText delay is milliseconds and displays composing presence.
+  // Once the provider has accepted a dispatch, disabling cannot recall it.
+  await evolutionRequest(`/message/sendText/${encodeURIComponent(row.externalInstanceId)}`, {
+    method: 'POST', apiKey: instanceToken(row), timeoutMs: 35_000,
+    body: { number: input.jid.split('@')[0], text: input.message, linkPreview: false,
+      ...(current.whatsappAiTypingEnabled && delay > 0 ? { delay } : {}) },
+  });
+  return true;
+}
+
 function inboundEvent(body: JsonRecord) {
   return String(body.event || body.type || '').trim().toLowerCase();
 }
@@ -792,6 +835,14 @@ export async function processTenantEvolutionInbound(
     ? (data.key as JsonRecord)
     : {};
   const providerMessageId = String(key.id || data.id || '').trim() || null;
+
+  const { restaurantWhatsappAiTransportEnabled } = await import('../modules/restaurantWhatsappAi/domain/restaurantWhatsappAiTransportPolicy.js');
+  if (restaurantWhatsappAiTransportEnabled(row.restaurantId)) {
+    const { queueRestaurantWhatsappAiInbound } = await import('../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiTransportService.js');
+    const queued = await queueRestaurantWhatsappAiInbound(row.restaurantId, { instanceName, webhookToken }, body);
+    // Do not fall back to an automatic greeting when the AI is disabled or the event is rejected.
+    return { accepted: true, queued, reason: queued ? 'ai_queued' : 'ai_ignored' } as const;
+  }
 
   const greeting = buildTenantWhatsappGreeting({
     configuredMessage: restaurant.settings.whatsappDefaultMessage,
