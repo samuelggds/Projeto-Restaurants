@@ -6,7 +6,7 @@ import {prisma,runtimePrisma,resetTenantE2EDatabase,seedTenantE2EFixture} from '
 
 test('friendly checkout keeps revisions private and requires exact explicit amount', {timeout:120_000}, async()=>{
   const env={RESTAURANT_WHATSAPP_AI_ENABLED:'true',RESTAURANT_WHATSAPP_AI_CHECKOUT_ENABLED:'true',
-    RESTAURANT_WHATSAPP_AI_FRIENDLY_ENABLED:'true',RESTAURANT_WHATSAPP_AI_PILOT_IDS:'',RESTAURANT_WHATSAPP_AI_IDENTITY_KEY:'12'.repeat(32)};
+    RESTAURANT_WHATSAPP_AI_FRIENDLY_ENABLED:'true',RESTAURANT_WHATSAPP_AI_ORDER_CHANGES_ENABLED:'true',RESTAURANT_WHATSAPP_AI_PILOT_IDS:'',RESTAURANT_WHATSAPP_AI_IDENTITY_KEY:'12'.repeat(32)};
   const previous=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
   await resetTenantE2EDatabase();
   try {
@@ -65,6 +65,43 @@ test('friendly checkout keeps revisions private and requires exact explicit amou
     await reply(inputA,'quantidade do item 1 para 1','5585777771234');
     await reply(inputA,command,'5585777771234');
     assert.equal(await prisma.order.count(),before+1);
+    const original=await prisma.order.findFirstOrThrow({where:{restaurantId:a,creationActor:{not:null},status:'PENDENTE'}});
+    const preview=await reply(inputA,'quero alterar meu pedido');
+    const token=/Confirmo o cancelamento ([a-f0-9]{16})/u.exec(preview)?.[1];
+    assert.ok(token,preview);
+    const cancel='Confirmo o cancelamento '+token;
+    assert.equal((await prisma.order.findUniqueOrThrow({where:{id:original.id}})).status,'PENDENTE');
+    await reply(inputB,cancel);
+    await reply(inputA,cancel,'5585888881234');
+    await reply(inputA,'confirmo o cancelamento 0000000000000000');
+    assert.equal((await prisma.order.findUniqueOrThrow({where:{id:original.id}})).status,'PENDENTE');
+    assert.equal((await prisma.product.findUniqueOrThrow({where:{id:fixture.products.a.id}})).stock,3);
+    // An updated order invalidates a prior confirmation even if still pending.
+    await prisma.order.update({where:{id:original.id},data:{updatedAt:new Date(original.updatedAt.getTime()+1000)}});
+    await reply(inputA,cancel);
+    assert.equal((await prisma.order.findUniqueOrThrow({where:{id:original.id}})).status,'PENDENTE');
+    const fresh=await reply(inputA,'cancelar pedido');
+    const freshCode=/Confirmo o cancelamento ([a-f0-9]{16})/u.exec(fresh)?.[1];
+    assert.ok(freshCode,fresh);
+    assert.notEqual(freshCode,token);
+    // A kitchen transition blocks cancellation even with a previously issued code.
+    await prisma.order.update({where:{id:original.id},data:{status:'PREPARANDO',preparationStartedAt:new Date()}});
+    await reply(inputA,'Confirmo o cancelamento '+freshCode);
+    assert.equal((await prisma.order.findUniqueOrThrow({where:{id:original.id}})).status,'PREPARANDO');
+    assert.equal((await prisma.product.findUniqueOrThrow({where:{id:fixture.products.a.id}})).stock,3);
+    // Restore fixture state only to exercise successful cancellation in isolation.
+    await prisma.order.update({where:{id:original.id},data:{status:'PENDENTE',preparationStartedAt:null}});
+    const finalPreview=await reply(inputA,'cancelar pedido');
+    const finalCode=/Confirmo o cancelamento ([a-f0-9]{16})/u.exec(finalPreview)?.[1];
+    assert.ok(finalCode,finalPreview);
+    const finalCommand='Confirmo o cancelamento '+finalCode;
+    await Promise.all([send(inputA,finalCommand),send(inputA,finalCommand)]);
+    assert.equal((await prisma.order.findUniqueOrThrow({where:{id:original.id}})).status,'CANCELADO');
+    assert.equal((await prisma.product.findUniqueOrThrow({where:{id:fixture.products.a.id}})).stock,5);
+    await reply(inputA,finalCommand);
+    assert.equal((await prisma.product.findUniqueOrThrow({where:{id:fixture.products.a.id}})).stock,5);
+    assert.equal(await prisma.order.count(),before+1);
+    assert.equal(await prisma.auditLog.count({where:{restaurantId:a,action:'WHATSAPP_CUSTOMER_CANCELLED_ORDER',resource:'Order:'+original.id}}),1);
     assert.equal(calls,0);
   }finally{
     for(const [key,value] of Object.entries(previous)){

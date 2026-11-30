@@ -1,3 +1,5 @@
+import { parseWhatsappOrderChange, restaurantWhatsappAiOrderChangesEnabled } from '../domain/restaurantWhatsappAiOrderChangePolicy.js';
+import { resolveWhatsappOrderChange, publishWhatsappOrderCancellation } from './RestaurantWhatsappAiOrderChangeService.js';
 import { whatsappAiMayRespond } from '../domain/restaurantWhatsappAiPreferences.js';
 import { createHash } from 'node:crypto';
 import { parseFriendlyIntent, restaurantWhatsappAiFriendlyEnabled, friendlyGreeting, friendlyFinancialReply, friendlyMenuLink,
@@ -177,6 +179,18 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
     async respondFriendly(text:unknown):Promise<string|null>{
       if(!restaurantWhatsappAiFriendlyEnabled())return null;
       const customerText=inbound.kind==='TEXT'?inbound.text:text;
+      const change=parseWhatsappOrderChange(customerText);
+      if(change){
+        if(!restaurantWhatsappAiOrderChangesEnabled())return 'Para alterar ou cancelar um pedido registrado, solicite um atendente. 😊';
+        if(inbound.kind!=='TEXT')return 'Para alterar ou cancelar um pedido com segurança, envie sua solicitação por texto. 😊';
+        const response=await withActiveClaim(async(db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF')return null;
+          return resolveWhatsappOrderChange(db,identity,change);
+        });
+        if(!response)return FRIENDLY_STALE;
+        if(response.cancelled)await publishWhatsappOrderCancellation(response.cancelled);
+        return response.body;
+      }
       const intent=parseFriendlyIntent(customerText);
       if(!intent)return null;
       // Text-only for address and financial authorization. Audio is already

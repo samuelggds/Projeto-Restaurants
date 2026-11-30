@@ -1,3 +1,4 @@
+import { parseWhatsappOrderChange } from './restaurantWhatsappAiOrderChangePolicy.js';
 import { classifyRestaurantWhatsappText, isRestaurantWhatsappAiPilotEnabled, MAX_CUSTOMER_TEXT_BYTES } from './restaurantWhatsappAiPolicy.js';
 import { parseFriendlyIntent, restaurantWhatsappAiFriendlyEnabled } from './restaurantWhatsappAiFriendlyPolicy.js';
 import { parseCartCommand } from './restaurantWhatsappAiCartPolicy.js';
@@ -27,7 +28,7 @@ function isPrelude(item: Input) {
 
 function canFollowPrelude(item: Input) {
   if (item.kind !== 'TEXT' || !item.text || Buffer.byteLength(item.text, 'utf8') > MAX_CUSTOMER_TEXT_BYTES) return false;
-  if (audioConsentCommand(item.text) || parseCartCommand(item.text) || isWhatsappPixAttempt(item.text) ||
+  if (parseWhatsappOrderChange(item.text) || audioConsentCommand(item.text) || parseCartCommand(item.text) || isWhatsappPixAttempt(item.text) ||
       isPickupCheckoutAttempt(item.text) || isDeliveryQuoteAttempt(item.text) || isDeliveryFinalizeAttempt(item.text)) return false;
   const intent = parseFriendlyIntent(item.text);
   if (intent) return intent.kind === 'MENU';
