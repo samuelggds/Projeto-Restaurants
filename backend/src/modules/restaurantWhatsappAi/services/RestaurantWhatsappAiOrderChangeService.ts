@@ -1,3 +1,5 @@
+import { prepareWhatsappPixCancellation, type PixCancellationDispatch } from './RestaurantWhatsappAiPixService.js';
+import { restaurantWhatsappAiPixCancellationEnabled } from '../domain/restaurantWhatsappAiPixPolicy.js';
 import { OrderStatus, OrderRefundStatus, OrderType, PaymentMethod, type Prisma } from '@prisma/client';
 import type { TenantDbClient } from '../../../database/tenantDbContext.js';
 import { realtimePublisher as io } from '../../../realtime/realtimePublisher.js';
@@ -10,7 +12,7 @@ import { matchesOrderCancellationCode, orderCancellationCode, type WhatsappOrder
 
 type Identity={restaurantId:number;conversationKey:string};
 type Cancelled={id:number;restaurantId:number;userId:number|null;type:OrderType;updatedAt:Date};
-type Result={body:string;cancelled?:Cancelled};
+type Result={body:string;cancelled?:Cancelled;pixCancellation?:PixCancellationDispatch};
 const unavailable='Não consegui confirmar um pedido elegível para alteração ou cancelamento automático. 😊 Se já existe um pedido, solicite um atendente. Se ainda não finalizou, envie "ver carrinho" para editar os itens.';
 const blocked='Para sua segurança, esse pedido precisa ser conferido por um atendente. Não cancelei o pedido nem alterei pagamentos.';
 const stale='A confirmação mudou ou expirou. Nenhum pedido foi cancelado por esta solicitação. Envie "cancelar pedido" para conferir novamente.';
@@ -46,7 +48,10 @@ export async function resolveWhatsappOrderChange(db:TenantDbClient,identity:Iden
   await db.$queryRaw`SELECT "id" FROM "Order" WHERE "id"=${id} AND "restaurantId"=${restaurantId} FOR UPDATE`;
   const where={...eligible(restaurantId,actor),id,createdAt:recent.createdAt};
   const order=await db.order.findFirst({where,include:{items:true,user:{select:{name:true,phone:true}},restaurant:{select:{name:true,whatsapp:true}}}});
-  if(!order)return {body:blocked};
+  if(!order){
+    if(!restaurantWhatsappAiPixCancellationEnabled())return {body:blocked};
+    return prepareWhatsappPixCancellation(db,{restaurantId,conversationKey},id,actor,command);
+  }
   // Even terminal historical attempts are excluded until their financial history is reviewed.
   const payments=await db.$queryRaw<Array<{id:number}>>`
     SELECT "id" FROM "DeliveryPayment" WHERE "orderId"=${id} AND "restaurantId"=${restaurantId} LIMIT 1`;

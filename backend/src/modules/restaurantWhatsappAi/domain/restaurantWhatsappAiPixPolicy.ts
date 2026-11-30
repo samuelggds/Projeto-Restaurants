@@ -8,6 +8,13 @@ export const WHATSAPP_PIX_DISABLED = 'O pagamento Pix automático ainda não est
 export const WHATSAPP_PIX_RESERVED = 'whatsapp_pix_reserved';
 export const WHATSAPP_PIX_DISPATCHED = 'whatsapp_pix_dispatched';
 export const WHATSAPP_PIX_LINKED = 'whatsapp_pix_linked';
+export const WHATSAPP_PIX_CANCEL_REQUESTED = 'whatsapp_pix_cancel_requested';
+export const WHATSAPP_PIX_CANCEL_PENDING = 'Solicitação de cancelamento em conferência. Não pague o Pix original nem faça outro pedido até confirmarmos o resultado. 😊';
+export function restaurantWhatsappAiPixCancellationEnabled() {
+  return restaurantWhatsappAiPixEnabled() &&
+    process.env.RESTAURANT_WHATSAPP_AI_ORDER_CHANGES_ENABLED==='true' &&
+    process.env.RESTAURANT_WHATSAPP_AI_PIX_CANCELLATION_ENABLED==='true';
+}
 export const WHATSAPP_PIX_MARKERS = [WHATSAPP_PIX_RESERVED, WHATSAPP_PIX_DISPATCHED, WHATSAPP_PIX_LINKED];
 
 export function restaurantWhatsappAiPixEnabled() {
