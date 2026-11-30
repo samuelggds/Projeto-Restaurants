@@ -7,6 +7,7 @@ import {
   type TextRequest,
 } from '../domain/restaurantWhatsappAiTextPolicy.js';
 import type { ConversationPhase } from '../domain/restaurantWhatsappAiSessionPolicy.js';
+import { isWhatsappPixAttempt, WHATSAPP_PIX_HELP } from '../domain/restaurantWhatsappAiPixPolicy.js';
 import { isPickupCheckoutAttempt, PICKUP_CHECKOUT_HELP } from '../domain/restaurantWhatsappAiCheckoutPolicy.js';
 import { isDeliveryQuoteAttempt, isDeliveryFinalizeAttempt, DELIVERY_HELP, DELIVERY_FINALIZE_HELP } from '../domain/restaurantWhatsappAiDeliveryPolicy.js';
 import { parseCartCommand, CART_HELP, CART_UNAVAILABLE } from '../domain/restaurantWhatsappAiCartPolicy.js';
@@ -88,6 +89,7 @@ export async function interpretRestaurantWhatsappAiText(
       await claim.finish('HUMAN_HANDOFF');
       return noReply;
     }
+    if(claim.kind==='TEXT'&&isWhatsappPixAttempt(text))return finish('AWAITING_DETAILS',await claim.checkoutPix());
     if(claim.kind==='TEXT'&&isDeliveryQuoteAttempt(text))return finish('AWAITING_DETAILS',await claim.quoteDelivery());
     if(claim.kind==='TEXT'&&isDeliveryFinalizeAttempt(text))return finish('AWAITING_DETAILS',await claim.checkoutDelivery());
     if (claim.kind === 'TEXT' && isPickupCheckoutAttempt(text)) {
@@ -119,6 +121,7 @@ export async function interpretRestaurantWhatsappAiText(
       if (!await claim.canUseAudio()) return finish('AWAITING_DETAILS',AUDIO_RETRY_REPLY);
       text = transcription.text;
     }
+    if(isWhatsappPixAttempt(text))return finish('AWAITING_DETAILS',WHATSAPP_PIX_HELP);
     if(isDeliveryQuoteAttempt(text))return finish('AWAITING_DETAILS',DELIVERY_HELP);
     if(isDeliveryFinalizeAttempt(text))return finish('AWAITING_DETAILS',DELIVERY_FINALIZE_HELP);
     if (isPickupCheckoutAttempt(text)) return finish('AWAITING_DETAILS',PICKUP_CHECKOUT_HELP);

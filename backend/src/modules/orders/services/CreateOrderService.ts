@@ -80,6 +80,13 @@ export type ConfirmedWhatsappPickupGuard = (
   pricing: Awaited<ReturnType<typeof orderPricingService.quote>>,
 ) => Promise<void>;
 
+// Internal callback only; creates the durable Pix attempt in the very same
+// serializable transaction as the order, stock and cart consumption.
+export type RegisterWhatsappPixAttempt = (
+  tx: Prisma.TransactionClient,
+  order: { id:number; restaurantId:number; total:unknown },
+) => Promise<void>;
+
 type CreateOrderPayload = {
   creationRequest?: OrderCreationContext;
   nfcChallengeId?: string;
@@ -260,14 +267,21 @@ class CreateOrderService {
     zipCode,
     paymentProofImage,
     complement,
-  }: CreateOrderPayload, confirmedWhatsappPickupGuard?: ConfirmedWhatsappPickupGuard) {
-    if (confirmedWhatsappPickupGuard && (
-      !creationRequest || userId || paymentMethod ||
-      !(type === OrderType.RETIRADA && payOnDelivery !== true || type === OrderType.DELIVERY && payOnDelivery === true) ||
-      payOnDeliveryMethod !== PaymentMethod.DINHEIRO ||
-      paid === true || pixPaymentId || paymentProof || paymentProofImage ||
-      couponRedemptionId || couponCode || deferRealtimeUntilPaid || nfcChallengeId
-    )) throw new OrderRequestError('Checkout interno do WhatsApp inválido.');
+  }: CreateOrderPayload, confirmedWhatsappPickupGuard?: ConfirmedWhatsappPickupGuard,
+    registerWhatsappPixAttempt?: RegisterWhatsappPixAttempt) {
+    const guardedPix = Boolean(confirmedWhatsappPickupGuard && registerWhatsappPixAttempt);
+    const guardedCash = !registerWhatsappPixAttempt && !paymentMethod && !deferRealtimeUntilPaid &&
+      payOnDeliveryMethod === PaymentMethod.DINHEIRO &&
+      (type === OrderType.RETIRADA && payOnDelivery !== true || type === OrderType.DELIVERY && payOnDelivery === true);
+    const validGuardedPix = guardedPix && paymentMethod === PaymentMethod.PIX &&
+      (type === OrderType.RETIRADA || type === OrderType.DELIVERY) && payOnDelivery !== true &&
+      !payOnDeliveryMethod && deferRealtimeUntilPaid === true && enforceSingleActiveOnlinePayment !== false;
+    if ((registerWhatsappPixAttempt && !confirmedWhatsappPickupGuard) ||
+      (confirmedWhatsappPickupGuard && (
+        !creationRequest || userId || (!guardedCash && !validGuardedPix) ||
+        paid === true || pixPaymentId || paymentProof || paymentProofImage ||
+        couponRedemptionId || couponCode || nfcChallengeId
+      ))) throw new OrderRequestError('Checkout interno do WhatsApp inválido.');
     const resolvedRestaurantId = resolveOrderRestaurantId({
       requestedRestaurantId: restaurantId,
       contextRestaurantId: userRestaurantId,
@@ -588,12 +602,14 @@ class CreateOrderService {
                 );
             }
 
-            const queueForCapacity = await shouldQueueOperationalOrder(
+            // WhatsApp Pix does not enter operational preparation or the
+            // capacity queue before canonical provider confirmation.
+            const queueForCapacity = !guardedPix && await shouldQueueOperationalOrder(
               tx,
               resolvedRestaurantId,
               restaurantSettings?.maxConcurrentOrders,
             );
-            const initialStatus = queueForCapacity
+            const initialStatus = guardedPix || queueForCapacity
               ? OrderStatus.PENDENTE
               : configuredInitialStatus;
             const resolvedUserId =
@@ -834,6 +850,10 @@ class CreateOrderService {
               },
               tx,
             );
+
+            if (registerWhatsappPixAttempt) await registerWhatsappPixAttempt(tx, {
+              id:order.id, restaurantId:resolvedRestaurantId, total:pricing.total,
+            });
 
             // Persiste a autorização junto com o pedido, antes de iniciar o gateway.
             // Assim um webhook de pagamento imediato não encontra consentimento ausente.

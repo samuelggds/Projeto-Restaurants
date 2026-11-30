@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { parseWhatsappPixCommand, restaurantWhatsappAiPixEnabled, WHATSAPP_PIX_HELP, WHATSAPP_PIX_DISABLED, WHATSAPP_PIX_UNAVAILABLE, WHATSAPP_PIX_PENDING_REVIEW } from '../domain/restaurantWhatsappAiPixPolicy.js';
+import { whatsappPixSettingsReady, hasUnresolvedWhatsappPix, registerWhatsappPixAttempt, findWhatsappPixOrder, claimWhatsappPixDispatch, dispatchWhatsappPix, consultWhatsappPix } from './RestaurantWhatsappAiPixService.js';
 import { getDeliveryRoutingProvider } from '../../orders/services/GetDeliveryRoutingProvider.js';
 import { cartFingerprint } from '../domain/restaurantWhatsappAiCartPolicy.js';
 import { parseDeliveryQuoteCommand, parseDeliveryFinalizeCommand, restaurantWhatsappAiDeliveryEnabled, DELIVERY_DISABLED, DELIVERY_HELP, DELIVERY_FINALIZE_HELP, DELIVERY_UNAVAILABLE } from '../domain/restaurantWhatsappAiDeliveryPolicy.js';
@@ -149,6 +151,65 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
     kind: inbound.kind,
     // Functions keep ephemeral text and tenant credentials out of serializable state.
     readText: () => inbound.text,
+    async checkoutPix() {
+      if(!restaurantWhatsappAiPixEnabled())return WHATSAPP_PIX_DISABLED;
+      if(inbound.kind!=='TEXT'||result.phase==='HUMAN_HANDOFF')return WHATSAPP_PIX_HELP;
+      const command=parseWhatsappPixCommand(inbound.text);
+      if(!command)return WHATSAPP_PIX_HELP;
+      const keys=pickupCheckoutKeys(conversationKey,command.token);
+      try {
+        const existing=await withActiveClaim(async(db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF')return null;
+          return findWhatsappPixOrder(db,restaurantId,keys);
+        });
+        if(existing)return consultWhatsappPix({restaurantId,orderId:existing.id,keys});
+        if(command.kind==='STATUS')return WHATSAPP_PIX_UNAVAILABLE;
+        if(command.kind==='DELIVERY'&&!restaurantWhatsappAiDeliveryEnabled())return WHATSAPP_PIX_DISABLED;
+        const prepared=await withActiveClaim(async(db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF'||!await whatsappPixSettingsReady(db,restaurantId)||
+              await hasUnresolvedWhatsappPix(db,restaurantId,keys.actor))return null;
+          const already=await db.order.findFirst({where:{restaurantId,creationActor:keys.actor,creationRequestKey:keys.key},select:{id:true}});
+          if(already)return null;
+          if(command.kind==='DELIVERY'){
+            const delivery=await readConfirmedWhatsappDelivery(db,identity,command.token,command.code);
+            return delivery?{kind:'DELIVERY',delivery,state:delivery.state} as const:null;
+          }
+          const state=await readConfirmedPickupCart(db,identity,command.token);
+          return state?{kind:'PICKUP',state} as const:null;
+        });
+        if(!prepared)return WHATSAPP_PIX_UNAVAILABLE;
+        const state=prepared.state;
+        const creationRequest={...keys,fingerprint:cartFingerprint(['whatsapp-online-pix-v1',state.quote,state.lines,
+          prepared.kind==='DELIVERY'?prepared.delivery.draft:null,command.name])};
+        const order=await createOrderService.execute({
+          creationRequest,restaurantId,userRestaurantId:restaurantId,
+          type:prepared.kind==='DELIVERY'?OrderType.DELIVERY:OrderType.RETIRADA,
+          paymentMethod:PaymentMethod.PIX,deferRealtimeUntilPaid:true,enforceSingleActiveOnlinePayment:true,
+          customerName:command.name,customerPhone:inbound.jid.split('@')[0],
+          ...(prepared.kind==='DELIVERY'?prepared.delivery.address:{}),
+          items:state.lines.map(({productId,quantity,configurationVersion,ingredientIds,optionIds,optionQuantities,removedCompositionItemIds,portions,comboSelections})=>
+            ({productId,quantity,configurationVersion,ingredientIds,optionIds,optionQuantities,removedCompositionItemIds,portions,comboSelections})),
+        },async(db,pricing)=>{
+          if(!restaurantWhatsappAiPixEnabled()||!(await restaurantAccessService.evaluate(restaurantId,db))?.allowed||
+              !await connectionStillActive(db,restaurantId,binding)||!await whatsappPixSettingsReady(db,restaurantId)||
+              await hasUnresolvedWhatsappPix(db,restaurantId,keys.actor))throw new OrderRequestError('Checkout indisponível.');
+          const session=await lockSession(db,identity);
+          if(!session||session.expired||session.activeEventKey!==eventKey||session.phase==='HUMAN_HANDOFF')
+            throw new OrderRequestError('Sessão indisponível.');
+          const valid=prepared.kind==='DELIVERY'
+            ?await validateAndConsumeWhatsappDelivery(db,identity,prepared.delivery,pricing)
+            :await validateAndConsumeConfirmedPickupCart(db,identity,state,pricing);
+          if(!valid)throw new OrderRequestError('Cotação desatualizada.');
+        },(db,order)=>registerWhatsappPixAttempt(db,order,keys));
+        if(order.restaurantId!==restaurantId||order.paid)return WHATSAPP_PIX_PENDING_REVIEW;
+        const paymentIdentity={restaurantId,orderId:order.id,keys};
+        const claimed=await withActiveClaim(async(db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF'||!restaurantWhatsappAiPixEnabled())return null;
+          return claimWhatsappPixDispatch(db,paymentIdentity);
+        });
+        return claimed?dispatchWhatsappPix(paymentIdentity,claimed,command.name):WHATSAPP_PIX_PENDING_REVIEW;
+      }catch{return WHATSAPP_PIX_PENDING_REVIEW;}
+    },
     async quoteDelivery() {
       if (!restaurantWhatsappAiDeliveryEnabled()) return DELIVERY_DISABLED;
       if (inbound.kind !== 'TEXT' || result.phase === 'HUMAN_HANDOFF') return DELIVERY_HELP;
