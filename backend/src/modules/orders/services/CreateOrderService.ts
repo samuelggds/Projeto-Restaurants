@@ -73,6 +73,13 @@ import { assertNoActiveOnlinePayment } from './ActiveOnlinePaymentGuard.js';
 
 type OrderItemInput = z.infer<typeof createOrderSchema>['items'][number];
 
+// Server-only, never parsed from HTTP or model output. Runs in the existing
+// serializable order transaction so the confirmed cart and inventory commit together.
+export type ConfirmedWhatsappPickupGuard = (
+  tx: Prisma.TransactionClient,
+  pricing: Awaited<ReturnType<typeof orderPricingService.quote>>,
+) => Promise<void>;
+
 type CreateOrderPayload = {
   creationRequest?: OrderCreationContext;
   nfcChallengeId?: string;
@@ -253,7 +260,14 @@ class CreateOrderService {
     zipCode,
     paymentProofImage,
     complement,
-  }: CreateOrderPayload) {
+  }: CreateOrderPayload, confirmedWhatsappPickupGuard?: ConfirmedWhatsappPickupGuard) {
+    if (confirmedWhatsappPickupGuard && (
+      !creationRequest || userId || paymentMethod ||
+      !(type === OrderType.RETIRADA && payOnDelivery !== true || type === OrderType.DELIVERY && payOnDelivery === true) ||
+      payOnDeliveryMethod !== PaymentMethod.DINHEIRO ||
+      paid === true || pixPaymentId || paymentProof || paymentProofImage ||
+      couponRedemptionId || couponCode || deferRealtimeUntilPaid || nfcChallengeId
+    )) throw new OrderRequestError('Checkout interno do WhatsApp inválido.');
     const resolvedRestaurantId = resolveOrderRestaurantId({
       requestedRestaurantId: restaurantId,
       contextRestaurantId: userRestaurantId,
@@ -615,6 +629,7 @@ class CreateOrderService {
               deliveryDistanceMeters,
               db: tx,
             });
+            if (confirmedWhatsappPickupGuard) await confirmedWhatsappPickupGuard(tx, pricing);
             const { products, orderItems } = pricing;
             // Lock the campaign row atomically before counting per-customer uses.
             // Order creation and usage reservation share the same transaction.

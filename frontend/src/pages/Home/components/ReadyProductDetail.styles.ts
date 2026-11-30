@@ -411,6 +411,11 @@ export const ProductPanel = styled.section`
     to { opacity: 1; transform: translate3d(0, 0, 0); }
   }
 
+  @keyframes ready-panel-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
   > * {
     animation: ready-item-in 420ms cubic-bezier(.22, 1, .36, 1) both;
   }
@@ -489,6 +494,14 @@ export const ProductPanel = styled.section`
   }
 
   @media (max-width: 759px) {
+    /* A transformed ancestor becomes the containing block of a fixed child.
+       Keep the mobile action bar viewport-bound, including during entry. */
+    animation-name: ready-panel-fade;
+
+    > [data-ready-product-actions] {
+      animation-name: ready-panel-fade;
+    }
+
     min-height: calc(100dvh - 300px);
     padding: 18px 16px calc(94px + env(safe-area-inset-bottom));
     border: 0;
@@ -717,8 +730,8 @@ export const BottomAction = styled.div`
   }
 
   @keyframes ready-bottom-in {
-    from { opacity: 0; transform: translateY(16px); }
-    to { opacity: 1; transform: translateY(0); }
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
 `;
 

@@ -2,11 +2,14 @@ import OpenAI from 'openai';
 import { classifyRestaurantWhatsappText, MAX_MODEL_COMPLETION_TOKENS, RESTAURANT_WHATSAPP_AI_MODEL } from '../domain/restaurantWhatsappAiPolicy.js';
 import {
   buildRestaurantWhatsappAiTextRequest, parseRestaurantWhatsappAiTextIntent,
-  renderRestaurantWhatsappAiMenu, renderRestaurantWhatsappAiQuote,
+  renderRestaurantWhatsappAiMenu,
   RESTAURANT_AI_CLARIFY_REPLY, RESTAURANT_AI_HANDOFF_REPLY, RESTAURANT_AI_UNAVAILABLE_REPLY,
   type TextRequest,
 } from '../domain/restaurantWhatsappAiTextPolicy.js';
 import type { ConversationPhase } from '../domain/restaurantWhatsappAiSessionPolicy.js';
+import { isPickupCheckoutAttempt, PICKUP_CHECKOUT_HELP } from '../domain/restaurantWhatsappAiCheckoutPolicy.js';
+import { isDeliveryQuoteAttempt, isDeliveryFinalizeAttempt, DELIVERY_HELP, DELIVERY_FINALIZE_HELP } from '../domain/restaurantWhatsappAiDeliveryPolicy.js';
+import { parseCartCommand, CART_HELP, CART_UNAVAILABLE } from '../domain/restaurantWhatsappAiCartPolicy.js';
 import {
   AUDIO_CONSENT_NOTICE, AUDIO_RETRY_REPLY, audioConsentCommand, restaurantWhatsappAudioEnabled,
   MAX_AUDIO_SECONDS, audioUsageCostMicros,
@@ -85,12 +88,16 @@ export async function interpretRestaurantWhatsappAiText(
       await claim.finish('HUMAN_HANDOFF');
       return noReply;
     }
+    if(claim.kind==='TEXT'&&isDeliveryQuoteAttempt(text))return finish('AWAITING_DETAILS',await claim.quoteDelivery());
+    if(claim.kind==='TEXT'&&isDeliveryFinalizeAttempt(text))return finish('AWAITING_DETAILS',await claim.checkoutDelivery());
+    if (claim.kind === 'TEXT' && isPickupCheckoutAttempt(text)) {
+      const reply = await claim.checkoutPickup();
+      return finish('AWAITING_DETAILS',reply);
+    }
     if (claim.kind === 'AUDIO' && !restaurantWhatsappAudioEnabled())
       return finish('AWAITING_DETAILS','Por enquanto, envie seu pedido por texto.');
     if (claim.kind === 'AUDIO' && !await claim.canUseAudio())
       return finish('AWAITING_DETAILS',AUDIO_CONSENT_NOTICE);
-    const catalog = await claim.prepareCatalog();
-    if (!catalog) return finish('AWAITING_DETAILS',RESTAURANT_AI_UNAVAILABLE_REPLY);
     if (claim.kind === 'AUDIO') {
       const pipeline = audioPipeline || createRestaurantWhatsappAiAudioPipeline();
       if (!pipeline) return finish('AWAITING_DETAILS',AUDIO_RETRY_REPLY);
@@ -112,12 +119,22 @@ export async function interpretRestaurantWhatsappAiText(
       if (!await claim.canUseAudio()) return finish('AWAITING_DETAILS',AUDIO_RETRY_REPLY);
       text = transcription.text;
     }
+    if(isDeliveryQuoteAttempt(text))return finish('AWAITING_DETAILS',DELIVERY_HELP);
+    if(isDeliveryFinalizeAttempt(text))return finish('AWAITING_DETAILS',DELIVERY_FINALIZE_HELP);
+    if (isPickupCheckoutAttempt(text)) return finish('AWAITING_DETAILS',PICKUP_CHECKOUT_HELP);
+    const cartCommand = parseCartCommand(text);
+    if (cartCommand) {
+      const reply = await claim.applyCart(cartCommand);
+      return finish('AWAITING_DETAILS',reply || CART_UNAVAILABLE);
+    }
     const classification = classifyRestaurantWhatsappText(text);
     if (classification === 'HANDOFF') return finish('HUMAN_HANDOFF',RESTAURANT_AI_HANDOFF_REPLY);
-    if (classification === 'GREETING') return finish('AWAITING_ORDER','Ola! Para consultar os produtos para retirada, envie cardapio.');
-    if (classification === 'MENU') return finish('AWAITING_ORDER',renderRestaurantWhatsappAiMenu(catalog.catalog));
+    if (classification === 'GREETING') return finish('AWAITING_ORDER','Ola! Envie cardapio ou montar pedido. Para revisar sua sacola, envie ver carrinho.');
+    const catalog = await claim.prepareCatalog();
+    if (!catalog) return finish('AWAITING_DETAILS',CART_HELP);
+    if (classification === 'MENU') return finish('AWAITING_ORDER',renderRestaurantWhatsappAiMenu(catalog.catalog)+'\nPara personalizar, envie montar pedido.');
     const request = buildRestaurantWhatsappAiTextRequest(text,catalog.catalog);
-    if (!request) return finish('AWAITING_DETAILS',RESTAURANT_AI_CLARIFY_REPLY);
+    if (!request) return finish('AWAITING_DETAILS',RESTAURANT_AI_CLARIFY_REPLY+' '+CART_HELP);
     const provider = complete || createLunaCompletion();
     if (!provider) return finish('HUMAN_HANDOFF',RESTAURANT_AI_HANDOFF_REPLY);
     hold = await claim.reserveText();
@@ -132,7 +149,8 @@ export async function interpretRestaurantWhatsappAiText(
     if (!intent || intent.kind === 'CLARIFY') return finish('AWAITING_DETAILS',RESTAURANT_AI_CLARIFY_REPLY);
     const quote = await catalog.quotePickup(JSON.stringify(intent));
     if (!quote) return finish('AWAITING_DETAILS',RESTAURANT_AI_UNAVAILABLE_REPLY);
-    return finish('AWAITING_DETAILS',renderRestaurantWhatsappAiQuote(intent.items,request.offered,quote.totalCents));
+    const proposal = await claim.proposeCart(JSON.stringify(intent),catalog);
+    return finish('AWAITING_DETAILS',proposal || CART_UNAVAILABLE);
   } catch {
     // A network failure or missing settlement does not prove no charge.
     // If persistence itself fails, leave claim/hold intact for recovery.

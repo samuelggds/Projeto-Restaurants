@@ -19,6 +19,7 @@ import { startRuntimeTestProcess } from '../runtime/runtimeTestProcess.js';
 import { PostgresRateLimitStore } from '../../middlewares/security/PostgresRateLimitStore.js';
 import authTokenService from '../../modules/auth/services/AuthTokenService.js';
 import { PostgresRealtimeTransport } from '../../realtime/postgresRealtimeTransport.js';
+import { runRuntimePerformanceScenario } from '../runtime/runtimePerformanceScenario.js';
 
 after(async () => {
   await prisma.$disconnect();
@@ -404,5 +405,17 @@ test(
       await b?.close();
       await a.close();
     }
+  },
+);
+
+test(
+  'performance: progressive stress, retained heap, API event loop and sustained load',
+  {
+    skip: process.env.TENANT_E2E_SCALE_LOAD !== 'true' ||
+      !['smoke', 'extended'].includes(process.env.TENANT_E2E_PERFORMANCE_PROFILE || ''),
+    timeout: 2_700_000,
+  },
+  async () => {
+    await runRuntimePerformanceScenario(process.env.TENANT_E2E_PERFORMANCE_PROFILE === 'extended');
   },
 );

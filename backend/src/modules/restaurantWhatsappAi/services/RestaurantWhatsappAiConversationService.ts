@@ -1,4 +1,14 @@
 import { createHash } from 'node:crypto';
+import { getDeliveryRoutingProvider } from '../../orders/services/GetDeliveryRoutingProvider.js';
+import { cartFingerprint } from '../domain/restaurantWhatsappAiCartPolicy.js';
+import { parseDeliveryQuoteCommand, parseDeliveryFinalizeCommand, restaurantWhatsappAiDeliveryEnabled, DELIVERY_DISABLED, DELIVERY_HELP, DELIVERY_FINALIZE_HELP, DELIVERY_UNAVAILABLE } from '../domain/restaurantWhatsappAiDeliveryPolicy.js';
+import { beginWhatsappDeliveryQuote, finishWhatsappDeliveryQuote, readConfirmedWhatsappDelivery, validateAndConsumeWhatsappDelivery } from './RestaurantWhatsappAiCartService.js';
+import { OrderType, PaymentMethod } from '@prisma/client';
+import createOrderService from '../../orders/services/CreateOrderService.js';
+import { OrderRequestError } from '../../orders/domain/OrderRequestError.js';
+import restaurantAccessService from '../../billing/services/RestaurantAccessService.js';
+import { readConfirmedPickupCart, validateAndConsumeConfirmedPickupCart } from './RestaurantWhatsappAiCartService.js';
+import { parsePickupCheckoutCommand, pickupCheckoutKeys, pickupCheckoutContext, restaurantWhatsappAiCheckoutEnabled, PICKUP_CHECKOUT_FAILED, PICKUP_CHECKOUT_DISABLED, PICKUP_CHECKOUT_HELP } from '../domain/restaurantWhatsappAiCheckoutPolicy.js';
 import { withTenantDbContext, type TenantDbClient } from '../../../database/tenantDbContext.js';
 import { authorizeRestaurantWhatsappAiConnection, prepareRestaurantWhatsappAiCatalog, type ConnectionInput } from './RestaurantWhatsappAiCatalogService.js';
 import {
@@ -15,6 +25,8 @@ import {
 } from './RestaurantWhatsappAiBudgetService.js';
 import { audioConsentCommand, audioReservationKey, AUDIO_CONSENT_MINUTES, restaurantWhatsappAudioEnabled } from '../domain/restaurantWhatsappAiAudioPolicy.js';
 import { fetchTenantEvolutionAiAudio } from '../../../services/evolutionTenantWhatsapp.js';
+import { applyRestaurantWhatsappAiCart, makeRestaurantWhatsappAiSimpleLines, clearRestaurantWhatsappAiCart } from './RestaurantWhatsappAiCartService.js';
+import { parseCartCommand, type CartCommand } from '../domain/restaurantWhatsappAiCartPolicy.js';
 
 type SessionRow = {
   phase: ConversationPhase; activeEventKey: string | null; lastMessageAt: bigint; expired: boolean; audioConsented: boolean;
@@ -97,6 +109,7 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
           "audioConsentUntil" = NULL, "updatedAt" = CURRENT_TIMESTAMP
         WHERE "restaurantId" = ${restaurantId} AND "conversationKey" = ${conversationKey}
       `;
+      await clearRestaurantWhatsappAiCart(db,identity);
       recovered = true;
     }
     const inserted = await db.$executeRaw`
@@ -129,14 +142,158 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
   };
   const canUseAudio = async () => inbound.kind === 'AUDIO' && restaurantWhatsappAudioEnabled() &&
     await withActiveClaim(async (_db, session) => session.audioConsented && session.phase !== 'HUMAN_HANDOFF') === true;
+  let preparedCatalog: Awaited<ReturnType<typeof prepareRestaurantWhatsappAiCatalog>> = null;
   return {
     status: 'CLAIMED' as const,
     phase: result.phase,
     kind: inbound.kind,
     // Functions keep ephemeral text and tenant credentials out of serializable state.
     readText: () => inbound.text,
+    async quoteDelivery() {
+      if (!restaurantWhatsappAiDeliveryEnabled()) return DELIVERY_DISABLED;
+      if (inbound.kind !== 'TEXT' || result.phase === 'HUMAN_HANDOFF') return DELIVERY_HELP;
+      const command=parseDeliveryQuoteCommand(inbound.text);
+      if(!command)return DELIVERY_HELP;
+      try {
+        const prepared=await withActiveClaim(async (db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF')return null;
+          return beginWhatsappDeliveryQuote(db,identity,command.token);
+        });
+        if(!prepared)return DELIVERY_UNAVAILABLE;
+        // Route calculation is outside any DB transaction. No name, phone,
+        // complement, credentials or raw chat are sent to the maps adapter.
+        const {address,number,district,city,state}=command.address;
+        const distance=await getDeliveryRoutingProvider().calculateDistanceMeters({
+          origin:prepared.scope.origin,destination:{address,number,district,city,state},
+        });
+        if(distance===null||!Number.isSafeInteger(distance)||distance<=0)return DELIVERY_UNAVAILABLE;
+        const reply=await withActiveClaim(async(db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF')return null;
+          return finishWhatsappDeliveryQuote(db,identity,command.token,prepared,command.address,distance);
+        });
+        return reply||DELIVERY_UNAVAILABLE;
+      }catch{return DELIVERY_UNAVAILABLE;}
+    },
+    async checkoutDelivery() {
+      if (!restaurantWhatsappAiDeliveryEnabled()) return DELIVERY_DISABLED;
+      if(inbound.kind!=='TEXT'||result.phase==='HUMAN_HANDOFF')return DELIVERY_FINALIZE_HELP;
+      const command=parseDeliveryFinalizeCommand(inbound.text);
+      if(!command)return DELIVERY_FINALIZE_HELP;
+      // Same idempotency namespace as pickup: one order per confirmed cart,
+      // regardless of whether the customer later attempts another modality.
+      const keys=pickupCheckoutKeys(conversationKey,command.token);
+      try {
+        const prepared=await withActiveClaim(async(db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF')return null;
+          const existing=await db.order.findFirst({where:{restaurantId,creationActor:keys.actor,creationRequestKey:keys.key},select:{id:true}});
+          if(existing)return {kind:'EXISTS'} as const;
+          const delivery=await readConfirmedWhatsappDelivery(db,identity,command.token,command.code);
+          return delivery?{kind:'DELIVERY',delivery} as const:null;
+        });
+        if(!prepared)return DELIVERY_UNAVAILABLE;
+        if(prepared.kind==='EXISTS')return 'Este carrinho já gerou um pedido. Nenhum pedido adicional foi criado. Solicite um atendente para consultar ou alterar o pedido.';
+        const expected=prepared.delivery;
+        const creationRequest={...keys,fingerprint:cartFingerprint(['whatsapp-delivery-cash-v1',expected.draft.code,expected.draft.fingerprint,expected.draft.scopeFingerprint,expected.draft.ciphertext,command.name])};
+        const order=await createOrderService.execute({
+          creationRequest,restaurantId,userRestaurantId:restaurantId,type:OrderType.DELIVERY,
+          payOnDelivery:true,payOnDeliveryMethod:PaymentMethod.DINHEIRO,
+          customerName:command.name,customerPhone:inbound.jid.split('@')[0],...expected.address,
+          items:expected.state.lines.map(({productId,quantity,configurationVersion,ingredientIds,optionIds,optionQuantities,removedCompositionItemIds,portions,comboSelections})=>
+            ({productId,quantity,configurationVersion,ingredientIds,optionIds,optionQuantities,removedCompositionItemIds,portions,comboSelections})),
+        },async(db,pricing)=>{
+          if(!restaurantWhatsappAiDeliveryEnabled()||!(await restaurantAccessService.evaluate(restaurantId,db))?.allowed||
+              !await connectionStillActive(db,restaurantId,binding))throw new OrderRequestError('Checkout indisponível.');
+          const session=await lockSession(db,identity);
+          if(!session||session.expired||session.activeEventKey!==eventKey||session.phase==='HUMAN_HANDOFF'||
+              !await validateAndConsumeWhatsappDelivery(db,identity,expected,pricing))throw new OrderRequestError('Cotação de entrega desatualizada.');
+        });
+        if(order.restaurantId!==restaurantId||order.type!==OrderType.DELIVERY||order.paid||
+            Math.round(Number(order.total)*100)!==expected.draft.totalCents)return PICKUP_CHECKOUT_FAILED;
+        return 'Pedido de delivery registrado. Total com frete: '+Number(order.total).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+
+          '. Pagamento em dinheiro na entrega. Nenhum pagamento foi confirmado. Para alterar o pedido, solicite um atendente.';
+      }catch{return PICKUP_CHECKOUT_FAILED;}
+    },
+    async checkoutPickup() {
+      if (!restaurantWhatsappAiCheckoutEnabled()) return PICKUP_CHECKOUT_DISABLED;
+      if (inbound.kind !== 'TEXT' || result.phase === 'HUMAN_HANDOFF') return PICKUP_CHECKOUT_HELP;
+      const command = parsePickupCheckoutCommand(inbound.text);
+      if (!command) return PICKUP_CHECKOUT_HELP;
+      const keys = pickupCheckoutKeys(conversationKey, command.token);
+      const prepared = await withActiveClaim(async (db, session) => {
+        if (session.phase === 'HUMAN_HANDOFF') return null;
+        const existing = await db.order.findFirst({
+          where:{restaurantId,creationActor:keys.actor,creationRequestKey:keys.key},
+          select:{id:true},
+        });
+        if (existing) return {kind:'EXISTS'} as const;
+        const state = await readConfirmedPickupCart(db,identity,command.token);
+        return state ? {kind:'CART',state} as const : null;
+      });
+      if (!prepared) return PICKUP_CHECKOUT_FAILED;
+      if (prepared.kind === 'EXISTS') return 'Este carrinho já gerou um pedido. Nenhum pedido adicional foi criado. Solicite um atendente para consultar ou alterar o pedido.';
+      const state = prepared.state;
+      const creationRequest = pickupCheckoutContext(conversationKey,state,command.name);
+      try {
+        const order = await createOrderService.execute({
+          creationRequest, restaurantId, userRestaurantId:restaurantId,
+          type:OrderType.RETIRADA, payOnDeliveryMethod:PaymentMethod.DINHEIRO,
+          customerName:command.name, customerPhone:inbound.jid.split('@')[0],
+          items:state.lines.map(({productId,quantity,configurationVersion,ingredientIds,optionIds,optionQuantities,removedCompositionItemIds,portions,comboSelections})=>
+            ({productId,quantity,configurationVersion,ingredientIds,optionIds,optionQuantities,removedCompositionItemIds,portions,comboSelections})),
+        }, async (db,pricing) => {
+          if (!restaurantWhatsappAiCheckoutEnabled() || !(await restaurantAccessService.evaluate(restaurantId,db))?.allowed ||
+              !await connectionStillActive(db,restaurantId,binding)) throw new OrderRequestError('Checkout indisponível.');
+          const session = await lockSession(db,identity);
+          if (!session || session.expired || session.activeEventKey !== eventKey || session.phase === 'HUMAN_HANDOFF' ||
+              !await validateAndConsumeConfirmedPickupCart(db,identity,state,pricing))
+            throw new OrderRequestError('Cotação desatualizada.');
+        });
+        if (order.restaurantId !== restaurantId || order.type !== OrderType.RETIRADA || order.paid ||
+            Math.round(Number(order.total)*100)!==state.quote?.totalCents) return PICKUP_CHECKOUT_FAILED;
+        return 'Pedido de retirada registrado. Total: '+Number(order.total).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+
+          '. Pagamento em dinheiro no local. Nenhum pagamento foi confirmado. Para alterar o pedido, solicite um atendente.';
+      } catch {
+        // Never surface database/provider errors or retry with another revision.
+        return PICKUP_CHECKOUT_FAILED;
+      }
+    },
+    async applyCart(command: CartCommand) {
+      // Commands are parsed from the exact customer text (or settled audio transcript).
+      // Never use model-supplied commands or identity.
+      return withActiveClaim(async (db, session) => {
+        if (session.phase === 'HUMAN_HANDOFF') return null;
+        if (inbound.kind === 'TEXT' && JSON.stringify(parseCartCommand(inbound.text)) !== JSON.stringify(command)) return null;
+        if (inbound.kind === 'AUDIO') {
+          if (!restaurantWhatsappAudioEnabled() || !session.audioConsented) return null;
+          const [audio] = await db.$queryRaw<Array<{ status: string }>>`
+            SELECT "status" FROM "RestaurantWhatsappAiReservation"
+            WHERE "restaurantId" = ${restaurantId} AND "eventKey" = ${audioIdentity.eventKey}
+          `;
+          if (audio?.status !== 'SETTLED') return null;
+        }
+        return applyRestaurantWhatsappAiCart(db,identity,command);
+      });
+    },
+    async proposeCart(raw: unknown, prepared: NonNullable<Awaited<ReturnType<typeof prepareRestaurantWhatsappAiCatalog>>>) {
+      // Bind the proposal to the authenticated claim's own fresh catalog,
+      // not an externally supplied ID or model-supplied reference mapping.
+      if (prepared !== preparedCatalog) return null;
+      const entries = prepared.resolveSimpleSelection(raw);
+      if (!entries) return null;
+      return withActiveClaim(async (db, session) => {
+        if (session.phase === 'HUMAN_HANDOFF') return null;
+        const [settled] = await db.$queryRaw<Array<{ status: string }>>`
+          SELECT "status" FROM "RestaurantWhatsappAiReservation"
+          WHERE "restaurantId" = ${restaurantId} AND "eventKey" = ${eventKey}
+        `;
+        if (settled?.status !== 'SETTLED') return null;
+        const lines = await makeRestaurantWhatsappAiSimpleLines(db,restaurantId,entries);
+        return lines ? applyRestaurantWhatsappAiCart(db,identity,{kind:'PROPOSE',lines}) : null;
+      });
+    },
     async prepareCatalog() {
-      return prepareRestaurantWhatsappAiCatalog(binding, restaurantId);
+      preparedCatalog = await prepareRestaurantWhatsappAiCatalog(binding, restaurantId);
+      return preparedCatalog;
     },
     async canRespond() {
       if (await authorizeRestaurantWhatsappAiConnection(binding) !== restaurantId) return false;
@@ -221,6 +378,7 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
             AND "conversationKey" = ${conversationKey} AND "status" = 'PROCESSING'
         `;
         if (completed !== 1) throw new Error('Inconsistent WhatsApp AI conversation claim.');
+        if (phase === 'HUMAN_HANDOFF') await clearRestaurantWhatsappAiCart(db,identity);
         await db.$executeRaw`
           UPDATE "RestaurantWhatsappAiConversation" SET "activeEventKey" = NULL, "phase" = ${phase},
             "audioConsentUntil" = CASE WHEN ${phase} = 'HUMAN_HANDOFF' THEN NULL ELSE "audioConsentUntil" END,

@@ -164,3 +164,73 @@ table holds aggregate amounts only, with no customer or restaurant identifiers.
 - No webhook registration, outbox, live customer response, order, payment,
   commercial AI change or automatic reconciliation is enabled by this change.
   Missing prerequisites from previous increments remain activation blockers.
+
+
+## Increment 5 — persistent pickup cart and explicit customization
+
+- A private RLS table stores bounded structured cart state per authenticated
+  conversation, with 30-minute logical expiry. It contains internal product and
+  configuration IDs, quantities, revision fingerprints and opaque codes, never
+  raw messages, addresses, payment or customer details. Physical retention
+  cleanup is still required.
+- Natural-language simple product selections produce an unaccepted proposal.
+  The customer accepts the exact revision before it becomes the cart. Explicit
+  local commands support menu, configuration choices, additions, quantities,
+  removal, clear, review and quotation confirmation. Commands do not call AI.
+- Product-local choices support legacy ingredients, regular options, quantities,
+  removable composition items, portions and combo groups through the existing
+  OrderPricingService. Complex natural-language personalization is not yet
+  implemented; customers use displayed revision-bound commands. No free-text
+  observations are stored. Menu bounded to 20 products and configuration to 20
+  choices; cart bounded to 10 lines and 20 units.
+- Session row locking serializes mutation; event identity prevents applying a
+  command twice. Every quotation uses current tenant-scoped catalog and stock,
+  and changes invalidate confirmation. Revision codes are not authorization:
+  the authenticated tenant and consumer conversation remain mandatory.
+- Confirmation is only a preliminary pickup quotation, not an order, inventory
+  reservation or financial commitment. No checkout, order mutation, payment or
+  inventory movement is performed. Future checkout must revalidate all prices,
+  configuration and stock atomically and enforce the confirmed revision.
+- Future order modification policy: allow changing a created order only after
+  confirming customer/tenant ownership, unpaid and not in preparation, and
+  absence of pending/ambiguous payment or fulfillment. Reconcile/invalidate the
+  old payment attempt before replacing a charge; use existing order/stock
+  workflows and audit/idempotency. Paid or preparing orders require human
+  handling. This policy is not implemented by this cart increment.
+- Existing live WhatsApp handlers remain disconnected. Durable inbox/outbox,
+  atomic finalization with reply delivery, recovery, privacy retention, full
+  checkout and administrative controls remain rollout blockers.
+- Added unit and PostgreSQL/RLS tests for proposal acceptance, same-phone
+  isolation, revision invalidation, mandatory selections, stock checks and
+  absence of order creation. Real WhatsApp/model and every customization variant
+  still require staging validation.
+
+
+## Increment 6 — internal cash pickup checkout
+
+- Separate checkout feature flag defaults to false in backend and worker.
+- Explicit text command with the confirmed revision and customer name is required.
+  Audio transcripts and model outputs cannot authorize creation. Phone is
+  derived from the authenticated provider envelope. Name and phone go only to
+  the existing guest order flow, not to a model or AI cart storage.
+- Reuse CreateOrderService, serializable transaction, order idempotency,
+  stock decrement and kitchen printing. The server-only transaction guard
+  rechecks the tenant, connection, session, revision, availability and actual
+  pricing fingerprint and consumes the cart atomically with order creation.
+- Same revision and conversation share one idempotency key even when the
+  message ID changes. Duplicate requests do not create another order.
+  Replies do not expose internal IDs or personal data.
+- Cash on pickup only; no online payment, delivery, order editing or
+  automatic cancellation added. Existing kitchen and capacity rules apply.
+  Customer must seek human assistance for changing created orders.
+- New tests are mock-only with disposable PostgreSQL. No live WhatsApp
+  dispatch. Durable inbox/outbox, authenticated operational activation,
+  privacy review and end-to-end staging validation remain prerequisites.
+
+## Increment 7 — delivery checkout
+
+- Separate disabled-by-default delivery flag; requires checkout and existing pilot flags. Initial scope requires both pickup cart support and distance-based delivery with active ranges. Flat fee and delivery-only restaurants are not supported yet.
+- Explicit structured address text, notice of routing provider use, encrypted draft with tenant/conversation/revision AAD, five-minute logical quote validity and three routing attempts per confirmed cart revision. Not a global rate limit. Physical retention cleanup remains pending.
+- Existing routing provider and pricing service calculate distance and actual fee; no fallback price, no address or name in Luna requests. Routing provider may retain addresses under its existing policies; verify geocoding accuracy, logging and privacy before rollout. Address format validation does not prove actual existence.
+- Explicit second confirmation with cart and freight codes; cash on delivery only. Existing serializable order transaction recomputes pricing and checks cart, scope, distance and fee before consuming cart. Same idempotency namespace as pickup prevents a second order for the same revision. Existing authorized order flow stores the address for fulfillment.
+- Added unit and PostgreSQL/RLS scenarios with mocked routing. No live delivery dispatch, online payment or webhook activation. Test execution and staging validation pending.

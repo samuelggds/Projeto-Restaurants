@@ -108,6 +108,7 @@ async function collectE2ETests({
   scaleOnly = false,
   salesLeadsOnly = false,
   restaurantTrialsOnly = false,
+  aiSecurityOnly = false,
 } = {}) {
   const directory = path.resolve(backendRoot, 'src/e2e/multiTenant');
   const entries = await readdir(directory, { withFileTypes: true });
@@ -119,7 +120,8 @@ async function collectE2ETests({
         (!salesLeadsOnly || entry.name === 'salesLeads.e2e.ts') &&
         (!restaurantTrialsOnly || ['restaurantTrial.e2e.ts', 'restaurantSignupPayment.e2e.ts', 'restaurantSignupReview.e2e.ts'].includes(entry.name)) &&
         (!scaleOnly || entry.name === 'runtimeScale.e2e.ts') &&
-        (rlsOnly ? entry.name.endsWith('.rls.e2e.ts') : !entry.name.endsWith('.rls.e2e.ts')),
+        (aiSecurityOnly ? entry.name.startsWith('restaurantWhatsappAi') :
+          (rlsOnly ? entry.name.endsWith('.rls.e2e.ts') : !entry.name.endsWith('.rls.e2e.ts'))),
     )
     .map((entry) => path.relative(backendRoot, path.join(directory, entry.name)))
     .sort();
@@ -283,7 +285,14 @@ async function main() {
   const scaleOnly = process.argv.includes('--scale');
   const salesLeadsOnly = process.argv.includes('--sales-leads-only');
   const restaurantTrialsOnly = process.argv.includes('--restaurant-trials-only');
-  const testFiles = await collectE2ETests({ rlsOnly, scaleOnly, salesLeadsOnly, restaurantTrialsOnly });
+  const aiSecurityOnly = process.argv.includes('--ai-security-only');
+  if (aiSecurityOnly && (rlsOnly || scaleOnly || salesLeadsOnly || restaurantTrialsOnly || process.argv.includes('--restore-check')))
+    throw new Error('Execute --ai-security-only sem outros filtros ou restore-check.');
+  if (aiSecurityOnly && suppliedOwnerUrl)
+    throw new Error('AI Security exige PostgreSQL descartável, sem URL externa.');
+  const testFiles = await collectE2ETests({ rlsOnly, scaleOnly, salesLeadsOnly, restaurantTrialsOnly, aiSecurityOnly });
+  if (aiSecurityOnly && !testFiles.some(file => path.basename(file) === 'restaurantWhatsappAiSecurity.rls.e2e.ts'))
+    throw new Error('Suite E2E adversarial obrigatória ausente.');
   if (!testFiles.length) throw new Error('Nenhum arquivo .e2e.ts multi-tenant foi encontrado.');
 
   const testEnv = {
