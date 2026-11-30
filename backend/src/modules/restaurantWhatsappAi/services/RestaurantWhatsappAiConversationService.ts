@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { parseFriendlyIntent, restaurantWhatsappAiFriendlyEnabled, friendlyGreeting, friendlyFinancialReply,
+import { parseFriendlyIntent, restaurantWhatsappAiFriendlyEnabled, friendlyGreeting, friendlyFinancialReply, friendlyMenuLink,
   FRIENDLY_STALE, FRIENDLY_PAYMENT_HELP, FRIENDLY_ADDRESS } from '../domain/restaurantWhatsappAiFriendlyPolicy.js';
 import { resolveFriendlyCart, type FriendlyResolution } from './RestaurantWhatsappAiCartService.js';
 import { safeRestaurantWhatsappMenuName } from '../domain/restaurantWhatsappAiPolicy.js';
@@ -160,12 +160,12 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
     // Functions keep ephemeral text and tenant credentials out of serializable state.
     readText: () => inbound.text,
     async friendlyGreeting():Promise<string> {
-      const name=await withActiveClaim(async(db,session)=>{
+      const restaurant=await withActiveClaim(async(db,session)=>{
         if(session.phase==='HUMAN_HANDOFF')return null;
-        const restaurant=await db.restaurant.findUnique({where:{id:restaurantId},select:{name:true}});
-        return safeRestaurantWhatsappMenuName(restaurant?.name);
+        return db.restaurant.findUnique({where:{id:restaurantId},select:{name:true,slug:true}});
       });
-      return friendlyGreeting(name?.replace(/[*_~]/gu,'')||null);
+      const name=safeRestaurantWhatsappMenuName(restaurant?.name);
+      return friendlyGreeting(name?.replace(/[*_~]/gu,'')||null,restaurant?.slug);
     },
     async respondFriendly(text:unknown):Promise<string|null>{
       if(!restaurantWhatsappAiFriendlyEnabled())return null;
@@ -204,7 +204,14 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
         return resolveFriendlyCart(db,identity,intent);
       });
       if(!resolved)return FRIENDLY_STALE;
-      if(resolved.kind==='REPLY')return resolved.body;
+      if(resolved.kind==='REPLY'){
+        if(intent.kind!=='MENU')return resolved.body;
+        const restaurant=await withActiveClaim(async(db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF')return null;
+          return db.restaurant.findUnique({where:{id:restaurantId},select:{slug:true}});
+        });
+        return friendlyMenuLink(restaurant?.slug)+'\n\n'+resolved.body;
+      }
       if(inbound.kind!=='TEXT')return FRIENDLY_PAYMENT_HELP;
       friendlyResolution=resolved;
       try{
