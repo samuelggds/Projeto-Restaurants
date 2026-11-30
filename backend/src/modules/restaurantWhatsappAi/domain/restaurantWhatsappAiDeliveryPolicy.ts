@@ -21,7 +21,7 @@ export function isDeliveryFinalizeAttempt(value: unknown) {
 }
 
 const addressField = (max:number) => z.string().min(2).max(max)
-  .regex(/^[\p{L}\p{M}\d][\p{L}\p{M}\d ,.'ºª()/\-]*$/u);
+  .regex(/^[\p{L}\p{M}\d][\p{L}\p{M}\d ,.'ºª()/-]*$/u);
 const addressSchema = z.object({
   address:addressField(100), number:z.string().min(1).max(12).regex(/^(?:\d{1,8}[a-zA-Z]?|s\/n)$/iu),
   district:addressField(70), city:addressField(70),
