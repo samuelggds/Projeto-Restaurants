@@ -87,7 +87,7 @@ const navigationSections: Partial<Record<SuperAdminView, string>> = {
 };
 
 const titles: Record<SuperAdminView, [title: string, description: string]> = {
-  'signup-requests': ['Solicitações de abertura', 'Avalie os cadastros pagos e acompanhe os estornos das solicitações recusadas.'],
+  'signup-requests': ['Solicitações de abertura', 'Aprove ou recuse o cadastro. O teste gratuito começa quando o restaurante é aprovado.'],
   'sales-leads': [
     'Contatos comerciais',
     'Acompanhe o interesse de novos restaurantes e organize o retorno da equipe comercial.',

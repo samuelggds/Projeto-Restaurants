@@ -74,7 +74,8 @@ function SignupList({ status }: { status: SignupReviewStatus }) {
       <header><div><h2>{item.restaurantName}</h2><p>{getRestaurantCategoryLabel(item.category)}</p></div></header>
       <div><strong>{item.ownerName}</strong><p>{item.email} · {item.whatsapp}</p></div>
       <div>Plano {item.plan === 'BASICO' ? 'Entrada' : 'Avançado'} · {formatCurrency(Number(item.monthlyFee))} por mês</div>
-      <div>Primeira mensalidade paga em {formatDate(item.paidAt, true)}</div>
+      {item.trialDays !== null ? <div>Teste gratuito de {item.trialDays} {item.trialDays === 1 ? 'dia útil' : 'dias úteis'}{status === 'PENDING' ? ' a partir da aprovação' : ''}.</div>
+        : item.paidAt && <div>Primeira mensalidade paga em {formatDate(item.paidAt, true)}</div>}
       {item.decidedAt && <div>Decisão em {formatDate(item.decidedAt, true)}</div>}
       {item.rejectionReason && <div>Motivo da recusa: {item.rejectionReason}</div>}
       {item.refundStatus && <strong>{refunds[item.refundStatus]}</strong>}
@@ -86,15 +87,16 @@ function SignupList({ status }: { status: SignupReviewStatus }) {
           <input value={review.reason} maxLength={500} disabled={busy}
             onChange={e => setReview({id: item.id, reason: e.target.value})} />
         </label>
-        <p>A recusa solicita a devolução integral da primeira mensalidade.</p>
+        {item.paidAt && <p>A recusa solicita a devolução integral da primeira mensalidade.</p>}
         <div><S.Button $variant="danger" disabled={busy || review.reason.trim().length < 3} onClick={() => void run(
           () => superAdminService.decideSignup(item.id, {decision: 'REJECTED', reason: review.reason.trim()}),
-          'Solicitação recusada. Estorno encaminhado.',
+          item.paidAt ? 'Solicitação recusada. Estorno encaminhado.' : 'Solicitação de teste recusada.',
         )}>Confirmar recusa</S.Button>{' '}
         <S.Button disabled={busy} onClick={() => setReview(null)}>Voltar</S.Button></div>
       </> : <div>
         <S.Button $variant="primary" disabled={busy} onClick={() => void run(
-          () => superAdminService.decideSignup(item.id, {decision: 'APPROVED'}), 'Abertura aprovada. O restaurante está liberado.',
+          () => superAdminService.decideSignup(item.id, {decision: 'APPROVED'}),
+          item.trialDays !== null ? 'Teste gratuito iniciado. O restaurante está liberado.' : 'Abertura aprovada. O restaurante está liberado.',
         )}>Aprovar abertura</S.Button>{' '}
         <S.Button disabled={busy} onClick={() => setReview({id: item.id, reason: ''})}>Recusar</S.Button>
       </div>)}

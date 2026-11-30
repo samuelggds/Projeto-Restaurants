@@ -13,7 +13,7 @@ after(async () => {
   await runtimePrisma.$disconnect();
 });
 
-test('o cadastro verificado guarda a solicitação e a senha protegida até o pagamento, mesmo com autoativação desabilitada', async (t) => {
+test('o cadastro verificado solicita abertura gratuita, preserva o prazo ofertado e aguarda aprovação mesmo com autoativação desabilitada', async (t) => {
   await resetTenantE2EDatabase();
   await prisma.platformSettings.create({
     data: { id: 1, allowRestaurantSignup: false, requireManualApproval: true },
@@ -45,26 +45,34 @@ test('o cadastro verificado guarda a solicitação e a senha protegida até o pa
   const payload = {
     email, challenge: issued.data.challenge, code, restaurantName: 'Padaria do Teste',
     ownerName: 'Chef Teste', password: 'PaoComGeleia20!', whatsapp: '11999999999', category: 'PADARIA',
-    plan: 'BASICO', quotedMonthlyFee: 79.9,
+    plan: 'BASICO', quotedMonthlyFee: 79.9, quotedTrialDays: 7,
   };
   const availability = await apiRequest(app.baseUrl, '/restaurant-trials/availability');
   assert.deepEqual(availability.data, { available: true, manualApproval: true });
   const changed = await post('/restaurant-trials/requests', { ...payload, quotedMonthlyFee: 5 });
   assert.equal(changed.response.status, 409);
   assert.equal(changed.data.code, 'TRIAL_PLAN_CHANGED');
+  assert.equal((await post('/restaurant-trials/activate', { ...payload, quotedTrialDays: 15 })).response.status, 409);
+  assert.equal((await post('/restaurant-trials/activate', { ...payload, quotedTrialDays: undefined })).response.status, 409);
+  assert.equal(await prisma.restaurantSignupRequest.count(), 0);
   const attempts = await Promise.all([post('/restaurant-trials/requests', payload), post('/restaurant-trials/activate', payload)]);
   assert.deepEqual(attempts.map((a) => a.response.status).sort(), [200, 201], JSON.stringify(attempts.map((a) => a.data.error)));
   assert.equal(attempts[0].data.requestId, attempts[1].data.requestId);
-  assert.deepEqual(Object.keys(attempts[0].data).sort(), ['expiresAt','menuToken','monthlyFee','plan','requestId','status']);
-  assert.equal(attempts[0].data.status, 'AWAITING_PAYMENT');
+  assert.deepEqual(Object.keys(attempts[0].data).sort(), ['expiresAt','menuToken','monthlyFee','plan','requestId','status','trialDays']);
+  assert.equal(attempts[0].data.status, 'PENDING');
+  assert.equal(attempts[0].data.trialDays, 7);
   assert.equal(attempts[0].data.plan, 'BASICO');
   assert.equal(attempts[0].data.monthlyFee, 79.9);
   const row = await prisma.restaurantSignupRequest.findUniqueOrThrow({ where: { id: attempts[0].data.requestId } });
   assert.equal(row.email, email);
   assert.equal(row.category, 'PADARIA');
+  assert.equal(row.whatsappConsentAt, null);
   assert.equal(Number(row.monthlyFee), 79.9);
   assert.ok(await bcrypt.compare(payload.password, row.passwordHash!));
   assert.equal(row.paidAt, null);
+  assert.equal(row.checkoutUrl, null);
+  assert.equal(row.paymentReference, null);
+  assert.equal(row.trialDays, 7);
   assert.equal(row.decidedAt, null);
   assert.equal(row.restaurantId, null);
   assert.equal(row.menuItems, null);
@@ -72,6 +80,10 @@ test('o cadastro verificado guarda a solicitação e a senha protegida até o pa
   assert.equal(await prisma.user.count(), 0);
   assert.equal(await prisma.subscription.count(), 0);
   assert.equal(await prisma.invoice.count(), 0);
+  const replay = await post('/restaurant-trials/activate', { ...payload, plan: 'PREMIUM', quotedTrialDays: undefined });
+  assert.equal(replay.response.status, 200);
+  assert.equal(replay.data.plan, 'BASICO');
+  assert.equal(replay.data.trialDays, 7);
 });
 
 test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com cotas, expiração e isolamento por e-mail', async (t) => {
@@ -85,7 +97,7 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
   assert.deepEqual(browserGrants, []);
   await prisma.platformSettings.create({ data: { id: 1, allowRestaurantSignup: true, requireManualApproval: false } });
   await prisma.platformPlan.create({
-    data: { code: 'BASICO', name: 'Entrada', description: 'Plano público', features: [], monthlyFee: 79.9, trialDays: 7 },
+    data: { code: 'PREMIUM', name: 'Avançado', description: 'Plano público', features: [], monthlyFee: 149.9, trialDays: 7 },
   });
   process.env.SMTP_HOST = 'test.invalid';
   process.env.SMTP_USER = 'teste@example.test';
@@ -105,7 +117,9 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
   const app = await startTenantTestApplication();
   t.after(() => app.close());
   const post = (route: string, json: Record<string, unknown>) =>
-    apiRequest(app.baseUrl, '/restaurant-trials/' + route, undefined, { method: 'POST', json });
+    apiRequest(app.baseUrl, '/restaurant-trials/' + route, undefined, {
+      method: 'POST', json, headers: { 'x-forwarded-for': '192.0.2.22' },
+    });
   async function session(email: string) {
     const issued = await post('challenge', { email });
     assert.equal(issued.response.status, 200);
@@ -138,7 +152,7 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
   assert.equal(generated.mock.callCount(), 1);
   const product = { name: 'Risoto do chef', category: 'Pratos à la carte', description: 'Com funghi', price: 38.5, imageId: first.data.imageId };
   const payload = { email, menuToken: renewed, restaurantName: 'Cantina Teste', ownerName: 'Chef Teste', password: 'Risoto20!Caseiro',
-    whatsapp: '11999999999', category: 'RESTAURANTE', plan: 'BASICO', quotedMonthlyFee: 79.9,
+    whatsapp: '11999999999', category: 'RESTAURANTE', plan: 'PREMIUM', quotedMonthlyFee: 149.9, quotedTrialDays: 15,
     menuItems: [product, { ...product, name: 'Risoto da foto', imageId: preview.data.items[0].imageId }, { ...product, name: 'Sopa', imageId: null }] };
   assert.equal((await post('requests', { ...payload, email: other, menuToken })).response.status, 401);
   const foreign = await post('requests', { ...payload, email: other, menuToken: otherToken });
@@ -151,12 +165,15 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
     VALUES (${expired}::uuid, ${menuOwnerKey(email)}, ${image}, now() - interval '1 second')`;
   assert.equal((await post('requests', { ...payload, menuItems: [{ ...product, imageId: expired }] })).response.status, 409);
   assert.equal(await cleanExpiredTrialMenuImages(), 1);
-  const responses = await Promise.all([post('requests', payload), post('requests', payload)]);
+  const consented = { ...payload, whatsappNotifications: true };
+  const responses = await Promise.all([post('requests', consented), post('requests', consented)]);
   assert.deepEqual(responses.map((r) => r.response.status).sort(), [200, 201], JSON.stringify(responses.map((r) => r.data.error)));
   assert.equal(responses[0].data.requestId, responses[1].data.requestId);
   const requestId = responses[0].data.requestId as string;
   const request = await prisma.restaurantSignupRequest.findUniqueOrThrow({ where: { id: requestId } });
-  assert.equal(request.status, 'AWAITING_PAYMENT');
+  assert.equal(request.status, 'PENDING');
+  assert.equal(request.trialDays, 15);
+  assert.ok(request.whatsappConsentAt);
   assert.deepEqual(request.menuItems, payload.menuItems);
   assert.equal(await prisma.restaurant.count(), 0);
   assert.equal(await prisma.user.count(), 0);
@@ -167,10 +184,11 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
   assert.deepEqual(kept.map((asset) => asset.id).sort(), [first.data.imageId, preview.data.items[0].imageId].sort());
   assert.ok(kept.every((asset) => asset.image === image));
   const anotherCode = await session(email);
-  const repeat = await post('requests', { ...payload, menuToken: anotherCode, plan: 'PREMIUM', quotedMonthlyFee: 150 });
+  const repeat = await post('requests', { ...payload, menuToken: anotherCode, plan: 'BASICO', quotedMonthlyFee: 79.9, quotedTrialDays: 7 });
   assert.equal(repeat.response.status, 200);
   assert.equal(repeat.data.requestId, requestId);
-  assert.equal(repeat.data.plan, 'BASICO');
-  assert.equal(repeat.data.monthlyFee, 79.9);
+  assert.equal(repeat.data.plan, 'PREMIUM');
+  assert.equal(repeat.data.monthlyFee, 149.9);
+  assert.equal(repeat.data.trialDays, 15);
   assert.equal((await post('menu-image', { ...input, menuToken: anotherCode })).response.status, 409);
 });

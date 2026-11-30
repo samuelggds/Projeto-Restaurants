@@ -1,4 +1,4 @@
-import { MercadoPagoConfig, Payment, PaymentRefund, Preference } from 'mercadopago';
+import { MercadoPagoConfig, Payment, PaymentRefund } from 'mercadopago';
 import { requirePlatformMercadoPagoAccessToken } from '../config/platformMercadoPago.js';
 
 function createPlatformClient() {
@@ -13,8 +13,4 @@ export function getPlatformPaymentClient() {
 
 export function getPlatformPaymentRefundClient() {
   return new PaymentRefund(createPlatformClient());
-}
-
-export function getPlatformPreferenceClient() {
-  return new Preference(createPlatformClient());
 }

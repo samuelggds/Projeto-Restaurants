@@ -35,6 +35,7 @@ export async function signupStatus(email: string) {
       restaurantId: true,
       rejectionReason: true,
       plan: true,
+      trialDays: true,
       monthlyFee: true,
       refundStatus: true,
       refundedAt: true,
@@ -44,21 +45,25 @@ export async function signupStatus(email: string) {
   if (!row)
     throw new TrialSignupError(404, 'Ainda não encontramos uma solicitação para este e-mail.');
   let adminPath: string | undefined;
+  let trialEndsAt: Date | undefined;
   if (row.status === 'APPROVED' && row.restaurantId) {
     const key = portalKeyFor(row.id);
     const restaurant = await prisma.restaurant.findFirst({
       where: { id: row.restaurantId, email: { equals: email, mode: 'insensitive' } },
-      select: { slug: true },
+      select: { slug: true, subscription: { select: { trialEndsAt: true } } },
     });
     if (restaurant && (await adminPortalAccessService.matchesCurrentKey(row.restaurantId, key))) {
       adminPath = '/' + restaurant.slug + '/admin/' + key;
     }
+    if (row.trialDays) trialEndsAt = restaurant?.subscription?.trialEndsAt ?? undefined;
   }
   return {
     requestId: row.id,
     status: row.status,
     adminPath,
     plan: row.plan,
+    trialDays: row.trialDays,
+    trialEndsAt,
     monthlyFee: Number(row.monthlyFee),
     rejectionReason: row.rejectionReason,
     paidAt: row.paidAt,

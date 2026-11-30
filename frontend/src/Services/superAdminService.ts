@@ -14,7 +14,7 @@ import type { RestaurantCategory } from '../config/restaurantCategory';
 export type SignupReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 export type SignupApplication = {
   id: string; status: SignupReviewStatus; restaurantName: string; ownerName: string; email: string; whatsapp: string;
-  category: RestaurantCategory; plan: string; monthlyFee: string; paidAt: string; createdAt: string; decidedAt: string | null;
+  category: RestaurantCategory; plan: string; monthlyFee: string; trialDays: number | null; paidAt: string | null; createdAt: string; decidedAt: string | null;
   refundStatus: 'PENDING' | 'REFUNDED' | 'FAILED' | null; rejectionReason: string | null;
 };
 type SignupDecision = { decision: 'APPROVED' } | { decision: 'REJECTED'; reason: string };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PaymentRefund, Preference } from 'mercadopago';
+import { PaymentRefund } from 'mercadopago';
 import { matchesSignupPayment, signupGateway } from './signupPaymentService.js';
 
 const quote = {
@@ -41,10 +41,8 @@ test('somente o pagamento em produção com o valor, moeda e referências corres
     assert.equal(matchesSignupPayment({ ...payment, ...invalid }, '67412', quote), false);
 });
 
-test('checkout da plataforma e devoluções usam a transação original e as chaves corretas nas chamadas ao SDK', async (t) => {
+test('devoluções usam a transação original e as chaves corretas nas chamadas ao SDK', async (t) => {
   const config = {
-    FRONTEND_URL: 'https://loja.example.test',
-    BACKEND_URL: 'https://api.example.test',
     PLATFORM_MP_ACCESS_TOKEN: 'token-local-do-teste',
   };
   for (const [key, value] of Object.entries(config)) {
@@ -55,20 +53,8 @@ test('checkout da plataforma e devoluções usam a transação original e as cha
       else process.env[key] = previous;
     });
   }
-  const url = 'https://www.mercadopago.com.br/checkout/test';
-  const checkout = t.mock.method(Preference.prototype, 'create', async () => ({ init_point: url }));
   const full = t.mock.method(PaymentRefund.prototype, 'total', async () => ({}));
   const partial = t.mock.method(PaymentRefund.prototype, 'create', async () => ({}));
-  assert.equal(await signupGateway.createCheckout(quote), url);
-  const [{ body, requestOptions }] = checkout.mock.calls[0].arguments;
-  assert.equal(body?.items[0].unit_price, quote.monthlyFee);
-  assert.equal(body?.items[0].currency_id, 'BRL');
-  assert.equal(body?.metadata?.signup_request_id, quote.id);
-  assert.equal(
-    body?.notification_url,
-    'https://api.example.test/restaurant-trials/payment-webhook?source_news=webhooks',
-  );
-  assert.equal(requestOptions?.idempotencyKey, quote.id);
   await signupGateway.refund('67412');
   await signupGateway.refund('67412');
   await signupGateway.refund('67413');

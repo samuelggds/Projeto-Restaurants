@@ -6,8 +6,9 @@ import type { trialActivationSchema } from './PublicRestaurantTrialService.js';
 import { ensureDraftOwnerAvailable } from './PublicTrialMenuService.js';
 import { menuOwnerKey, TrialSignupError } from './trialSignupCredentials.js';
 import { retainRequestedMenuImages } from './trialSignupMenuStore.js';
+import { PLAN_CONFIG } from '../../billing/config/planConfig.js';
 
-const receipt = { id: true, status: true, plan: true, monthlyFee: true } as const;
+const receipt = { id: true, status: true, plan: true, monthlyFee: true, trialDays: true } as const;
 
 async function openRequest(db: Prisma.TransactionClient, email: string, challengeId: string) {
   const row = await db.restaurantSignupRequest.findFirst({
@@ -35,7 +36,8 @@ export async function storeSignupRequest(challengeId: string, data: z.infer<type
     const plan = await tx.platformPlan.findUnique({
       where: { code: data.plan }, select: { active: true, monthlyFee: true },
     });
-    if (!plan?.active || Number(plan.monthlyFee) !== data.quotedMonthlyFee) {
+    const trialDays = PLAN_CONFIG[data.plan].trialDays;
+    if (!plan?.active || Number(plan.monthlyFee) !== data.quotedMonthlyFee || trialDays < 1 || trialDays !== data.quotedTrialDays) {
       throw new TrialSignupError(409, 'O plano mudou. Confira as condições atuais antes de continuar.', 'TRIAL_PLAN_CHANGED');
     }
     const request = await tx.restaurantSignupRequest.create({
@@ -43,7 +45,7 @@ export async function storeSignupRequest(challengeId: string, data: z.infer<type
         id: challengeId, email: data.email, passwordHash, restaurantName: data.restaurantName,
         ownerName: data.ownerName, whatsapp: data.whatsapp, category: data.category, plan: data.plan,
         whatsappConsentAt: data.whatsappNotifications === true ? new Date() : null,
-        monthlyFee: plan.monthlyFee, menuItems,
+        monthlyFee: plan.monthlyFee, trialDays, status: 'PENDING', menuItems,
       },
       select: receipt,
     });

@@ -4,9 +4,6 @@ import { once } from 'node:events';
 import { type AddressInfo } from 'node:net';
 import express from 'express';
 import nodemailer from 'nodemailer';
-import prisma from '../../../config/prisma.js';
-import adminPortalService from '../../adminPortal/services/AdminPortalAccessService.js';
-import createRestaurantService, { TrialPlanChangedError } from '../services/CreateRestaurantService.js';
 import router from './PublicRestaurantTrialRoutes.js';
 
 test('cadastro aberto exige o código do titular, aceita apenas dados previstos e limita o envio de e-mail', async (t) => {
@@ -47,7 +44,7 @@ test('cadastro aberto exige o código do titular, aceita apenas dados previstos 
   assert.equal(expiresInMinutes, 15);
   assert.match(code, /^\d{6}$/u);
 
-  const data = { email, code, challenge, plan: 'BASICO', category: 'PADARIA', quotedMonthlyFee: 79.9,
+  const data = { email, code, challenge, plan: 'BASICO', category: 'PADARIA', quotedMonthlyFee: 79.9, quotedTrialDays: 7,
     ownerName: 'Dona da padaria', restaurantName: 'Pão Mineiro', password: 'UmaNuvem1!', whatsapp: '+55 (11) 99999-9999' };
   assert.equal((await post('/activate', { ...data, email: 'outro@example.test' })).status, 400);
   const wrongCode = String((Number(code) + 1) % 1_000_000).padStart(6, '0');
@@ -55,6 +52,7 @@ test('cadastro aberto exige o código do titular, aceita apenas dados previstos 
   assert.equal((await post('/activate', { ...data, plan: 'GESTAO_TOTAL' })).status, 400);
   assert.equal((await post('/activate', { ...data, role: 'SUPER_ADMIN' })).status, 400);
   assert.equal((await post('/requests', { ...data, paidAt: new Date().toISOString() })).status, 400);
+  assert.equal((await post('/requests', { ...data, quotedTrialDays: 0 })).status, 400);
   await post('/challenge', { email });
   await post('/challenge', { email });
   assert.equal((await post('/challenge', { email })).status, 429);

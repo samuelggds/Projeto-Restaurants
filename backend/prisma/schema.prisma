@@ -2713,6 +2713,7 @@ model RestaurantSignupRequest {
   category        String
   plan            PlanType
   monthlyFee      Decimal @db.Decimal(10, 2)
+  trialDays       Int?
   passwordHash    String?
   menuItems       Json?
   status          RestaurantSignupStatus @default(AWAITING_PAYMENT)
@@ -2728,12 +2729,26 @@ model RestaurantSignupRequest {
   restaurantId    Int?
   rejectionReason String?
   assets          TrialSignupMenuAsset[]
+  unappliedPayments RestaurantSignupUnappliedPayment[]
 
   // Partial unique index in SQL permits one open application per verified email.
   @@index([email, createdAt])
   @@index([restaurantId, status])
   @@index([status, createdAt])
   @@index([status, refundStatus, refundNextAttemptAt], map: "RestaurantSignupRequest_refund_retry_idx")
+}
+
+model RestaurantSignupUnappliedPayment {
+  paymentId     String @id @db.VarChar(20)
+  requestId     String @db.Uuid
+  request       RestaurantSignupRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  refundStatus  String @default("PENDING")
+  nextAttemptAt DateTime? @default(now())
+  refundedAt    DateTime?
+  createdAt     DateTime @default(now())
+
+  @@index([refundStatus, nextAttemptAt], map: "SignupUnappliedPayment_refund_retry_idx")
+  @@index([requestId])
 }
 
 model RuntimeRateLimit {

@@ -4,8 +4,10 @@ import prisma from '../../../config/prisma.js';
 import { restaurantCategorySchema } from '../../../validators/RestaurantValidator.js';
 import adminPortalAccess from '../../adminPortal/services/AdminPortalAccessService.js';
 import { addBillingMonth, invoicePeriodFromDueDate } from '../../billing/utils/billingCycle.js';
+import { addBusinessDays } from '../../billing/utils/dateUtils.js';
 import { initializeRestaurantStorefront } from '../../restaurants/services/initializeRestaurantStorefront.js';
 import { initialStorefronts } from '../../restaurants/services/initialStorefronts.js';
+import { queueOwnerWhatsapp } from '../../restaurants/services/ownerWhatsappNotifications.js';
 import { menuOwnerKey, portalKeyFor } from '../../restaurants/services/trialSignupCredentials.js';
 import { reviewedTrialItemsSchema } from '../../restaurants/services/trialSignupMenuStore.js';
 import { matchesSignupPayment, signupGateway } from '../../restaurants/services/signupPaymentService.js';
@@ -22,12 +24,12 @@ const queueQuery = z.strictObject({
 });
 const publicFields = {
   id: true, restaurantName: true, ownerName: true, email: true, whatsapp: true, category: true,
-  status: true, plan: true, monthlyFee: true, paidAt: true, createdAt: true, decidedAt: true,
+  status: true, plan: true, monthlyFee: true, trialDays: true, paidAt: true, createdAt: true, decidedAt: true,
   rejectionReason: true, refundStatus: true, restaurantId: true,
 } as const;
 
-async function openPaidRestaurant(tx: Prisma.TransactionClient, request: RestaurantSignupRequest, context: AuditContext, openedAt: Date) {
-  if (!request.passwordHash || !request.paidAt || !request.paymentReference) throw conflict('Cadastro ou pagamento incompleto.');
+async function openRestaurant(tx: Prisma.TransactionClient, request: RestaurantSignupRequest, context: AuditContext, openedAt: Date) {
+  if (!request.passwordHash) throw conflict('O cadastro está incompleto.');
   const category = restaurantCategorySchema.parse(request.category);
   const branding = initialStorefronts[category];
   const sameEmail = { equals: request.email, mode: 'insensitive' as const };
@@ -49,15 +51,19 @@ async function openPaidRestaurant(tx: Prisma.TransactionClient, request: Restaur
     items: reviewedTrialItemsSchema.parse(request.menuItems), requestId: request.id, ownerKey: menuOwnerKey(request.email),
   };
   await initializeRestaurantStorefront(tx, restaurant.id, category, menu);
-  await tx.subscription.create({ data: {
-    restaurantId: restaurant.id, plan: request.plan, status: 'ATIVA',
-    currentPeriodStart: openedAt, currentPeriodEnd: addBillingMonth(openedAt),
-  } });
-  await tx.invoice.create({ data: {
-    restaurantId: restaurant.id, ...invoicePeriodFromDueDate(openedAt), monthlyFee: request.monthlyFee,
-    systemFees: 0, total: request.monthlyFee, status: 'PAGO', paidAt: request.paidAt,
-    dueDate: request.paidAt, paymentExternalId: request.paymentReference,
-  } });
+  const period = { restaurantId: restaurant.id, plan: request.plan, currentPeriodStart: openedAt };
+  if (request.trialDays !== null) {
+    const trialEndsAt = addBusinessDays(openedAt, request.trialDays, 'America/Sao_Paulo');
+    await tx.subscription.create({ data: { ...period, status: 'TESTE', trialEndsAt, currentPeriodEnd: trialEndsAt } });
+  } else {
+    if (!request.paidAt || !request.paymentReference) throw conflict('O pagamento precisa ser confirmado.');
+    await tx.subscription.create({ data: { ...period, status: 'ATIVA', currentPeriodEnd: addBillingMonth(openedAt) } });
+    await tx.invoice.create({ data: {
+      restaurantId: restaurant.id, ...invoicePeriodFromDueDate(openedAt), monthlyFee: request.monthlyFee,
+      systemFees: 0, total: request.monthlyFee, status: 'PAGO', paidAt: request.paidAt,
+      dueDate: request.paidAt, paymentExternalId: request.paymentReference,
+    } });
+  }
   await adminPortalAccess.recordKey(tx, restaurant, portalKeyFor(request.id), 'SUPER_ADMIN', context);
   return restaurant.id;
 }
@@ -78,7 +84,7 @@ export async function reviewRestaurantSignup(idInput: unknown, input: unknown, c
   let verifiedReference: string | undefined;
   if (review.decision === 'APPROVED') {
     const pending = await prisma.restaurantSignupRequest.findFirst({
-      where: { id, status: 'PENDING' }, select: { id: true, paidAt: true, paymentReference: true, monthlyFee: true },
+      where: { id, status: 'PENDING', trialDays: null }, select: { id: true, paidAt: true, paymentReference: true, monthlyFee: true },
     });
     if (pending?.paidAt && pending.paymentReference) {
       const payment = await signupGateway.get(pending.paymentReference);
@@ -93,24 +99,31 @@ export async function reviewRestaurantSignup(idInput: unknown, input: unknown, c
     const request = await tx.restaurantSignupRequest.findUnique({ where: { id } });
     if (!request) throw notFound('Solicitação não encontrada.');
     if (request.status === review.decision) return { id, status: request.status };
-    if (request.status !== 'PENDING' || !request.paidAt || !request.paymentReference) {
-      throw conflict('Somente solicitações enviadas com pagamento confirmado podem ser avaliadas.');
+    if (request.status !== 'PENDING') throw conflict('Somente solicitações aguardando análise podem ser avaliadas.');
+    const prepaid = request.trialDays === null;
+    if (prepaid && (!request.paidAt || !request.paymentReference)) throw conflict('O pagamento precisa ser confirmado.');
+    if (request.trialDays !== null && (!Number.isInteger(request.trialDays) || request.trialDays < 1 || request.trialDays > 90 || request.paidAt || request.paymentReference)) {
+      throw conflict('As condições do teste gratuito são inválidas.');
     }
     const now = new Date();
     const approved = review.decision === 'APPROVED';
-    if (approved && request.paymentReference !== verifiedReference) throw conflict('Confira o pagamento e tente novamente.');
-    const restaurantId = approved ? await openPaidRestaurant(tx, request, context, now) : null;
+    if (approved && prepaid && request.paymentReference !== verifiedReference) throw conflict('Confira o pagamento e tente novamente.');
+    const restaurantId = approved ? await openRestaurant(tx, request, context, now) : null;
     await tx.trialSignupMenuAsset.deleteMany({ where: { requestId: id } });
     await tx.restaurantSignupRequest.update({ where: { id }, data: {
       status: review.decision, decidedAt: now, decidedById: actor.id, restaurantId,
       passwordHash: null, menuItems: Prisma.DbNull,
-      ...(review.decision === 'REJECTED' && { rejectionReason: review.reason, refundStatus: 'PENDING', refundNextAttemptAt: now }),
+      ...(review.decision === 'REJECTED' && { rejectionReason: review.reason }),
+      ...(!approved && prepaid && { refundStatus: 'PENDING', refundNextAttemptAt: now }),
     } });
+    if (approved && request.whatsappConsentAt) {
+      await queueOwnerWhatsapp(tx, 'RESTAURANT_OPENED', id, request.whatsapp);
+    }
     await tx.auditLog.create({ data: {
       userId: actor.id, userName: actor.name, userRole: 'SUPER_ADMIN', restaurantId, restaurantName: request.restaurantName,
       action: 'RESTAURANT_SIGNUP_' + review.decision, resource: 'RestaurantSignupRequest:' + id,
       ipAddress: context.ipAddress, requestId: context.requestId, userAgent: context.userAgent,
-      metadata: { plan: request.plan, monthlyFee: request.monthlyFee.toString() },
+      metadata: { plan: request.plan, monthlyFee: request.monthlyFee.toString(), trialDays: request.trialDays },
     } });
     return { id, status: review.decision };
   });
@@ -121,12 +134,12 @@ export async function retryRestaurantSignupRefund(idInput: unknown, context: Aud
   return prisma.$transaction(async (tx) => {
     await requireSuperAdminActor(superAdminRepository, context, tx);
     await tx.restaurantSignupRequest.updateMany({
-      where: { id, status: 'REJECTED', refundStatus: 'FAILED' },
+      where: { id, status: 'REJECTED', trialDays: null, paidAt: { not: null }, paymentReference: { not: null }, refundStatus: 'FAILED' },
       data: { refundStatus: 'PENDING', refundNextAttemptAt: new Date() },
     });
     const result = await tx.restaurantSignupRequest.findUnique({ where: { id }, select: { id: true, status: true, refundStatus: true } });
     if (!result) throw notFound('Solicitação não encontrada.');
-    if (result.status !== 'REJECTED') throw conflict('A solicitação precisa ter sido recusada.');
+    if (result.status !== 'REJECTED' || !result.refundStatus) throw conflict('Esta solicitação não possui estorno.');
     return result;
   });
 }

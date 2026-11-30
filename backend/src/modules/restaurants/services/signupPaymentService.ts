@@ -4,9 +4,9 @@ import prisma from '../../../config/prisma.js';
 import {
   getPlatformPaymentClient,
   getPlatformPaymentRefundClient,
-  getPlatformPreferenceClient,
 } from '../../billing/services/MercadoPagoClient.js';
 import { TrialSignupError } from './trialSignupCredentials.js';
+import { PLAN_CONFIG, isAvailablePlan } from '../../billing/config/planConfig.js';
 
 const refPrefix = 'restaurant-signup:';
 type SignupQuote = { id: string; monthlyFee: unknown };
@@ -26,43 +26,6 @@ export const signupGateway = {
     return remainingCents === undefined
       ? client.total(request)
       : client.create({ ...request, body: { amount: remainingCents / 100 } });
-  },
-  async createCheckout(row: SignupQuote & { email: string; plan: string }) {
-    const site = process.env.FRONTEND_URL;
-    const api = process.env.BACKEND_URL;
-    if (
-      !site ||
-      !api ||
-      (process.env.NODE_ENV === 'production' && ![site, api].every((v) => v.startsWith('https://')))
-    )
-      throw new TrialSignupError(503, 'O pagamento está temporariamente indisponível.');
-    const back = new URL('/ativar/restaurante?acompanhar=1', site).href;
-    const result = await getPlatformPreferenceClient().create({
-      body: {
-        external_reference: refPrefix + row.id,
-        metadata: { signup_request_id: row.id },
-        payer: { email: row.email },
-        items: [
-          {
-            id: row.plan,
-            title: 'GastroNexa · primeira mensalidade',
-            quantity: 1,
-            currency_id: 'BRL',
-            unit_price: Number(row.monthlyFee),
-          },
-        ],
-        back_urls: { success: back, failure: back, pending: back },
-        auto_return: 'approved',
-        notification_url:
-          api.replace(/\/$/u, '') + '/restaurant-trials/payment-webhook?source_news=webhooks',
-        payment_methods: { installments: 1 },
-      },
-      requestOptions: { idempotencyKey: row.id },
-    });
-    const url = result.init_point;
-    if (!url || !/^https:\/\/(?:www\.|sandbox\.)?mercadopago\.com\.br\//iu.test(url))
-      throw new TrialSignupError(502, 'Não foi possível abrir o checkout do Mercado Pago.');
-    return url;
   },
 };
 
@@ -89,27 +52,6 @@ function isFullyRefunded(payment: Payment) {
 }
 function isPaid(payment: Payment) {
   return payment.status === 'approved' && Number(payment.transaction_amount_refunded ?? 0) === 0;
-}
-
-export async function checkoutForSignup(email: string) {
-  const row = await prisma.restaurantSignupRequest.findFirst({
-    where: { email, status: 'AWAITING_PAYMENT' },
-    select: { id: true, email: true, monthlyFee: true, plan: true, checkoutUrl: true },
-  });
-  if (!row) throw new TrialSignupError(409, 'Consulte a situação do seu cadastro antes de pagar.');
-  if (row.checkoutUrl) return { checkoutUrl: row.checkoutUrl };
-  const url = await signupGateway.createCheckout(row);
-  await prisma.restaurantSignupRequest.updateMany({
-    where: { id: row.id, status: 'AWAITING_PAYMENT', checkoutUrl: null },
-    data: { checkoutUrl: url },
-  });
-  const saved = await prisma.restaurantSignupRequest.findUniqueOrThrow({
-    where: { id: row.id },
-    select: { status: true, checkoutUrl: true },
-  });
-  if (saved.status !== 'AWAITING_PAYMENT' || !saved.checkoutUrl)
-    throw new TrialSignupError(409, 'Consulte a situação atualizada do pagamento.');
-  return { checkoutUrl: saved.checkoutUrl };
 }
 
 // The signed notification only identifies a resource. Use the platform collector's own API for financial evidence.
@@ -145,31 +87,72 @@ export async function reconcileSignupPayment(id: string) {
       });
       if (updated.count) await tx.trialSignupMenuAsset.deleteMany({ where: { requestId: row.id } });
     });
-  } else if (isPaid(remote)) {
+    return;
+  }
+  if (isPaid(remote)) {
     await prisma.restaurantSignupRequest.updateMany({
-      where: { id: row.id, status: 'AWAITING_PAYMENT', paymentReference: null },
+      where: { id: row.id, status: 'AWAITING_PAYMENT', trialDays: null, paymentReference: null },
       data: {
         status: 'PAID',
         paymentReference: id,
         paidAt: new Date(remote.date_approved || Date.now()),
       },
     });
-    const saved = await prisma.restaurantSignupRequest.findUniqueOrThrow({
-      where: { id: row.id },
-      select: { paymentReference: true },
+  }
+  if (remote.status !== 'approved' && !isFullyRefunded(remote)) return;
+  // The primary payment may have been won by another webhook or the free offer selected concurrently.
+  const saved = await prisma.restaurantSignupRequest.findUniqueOrThrow({
+    where: { id: row.id },
+    select: { paymentReference: true, trialDays: true },
+  });
+  if (saved.paymentReference === id || (saved.trialDays === null && !saved.paymentReference))
+    return;
+  await prisma.restaurantSignupUnappliedPayment.createMany({
+    data: [{ paymentId: id, requestId: row.id }],
+    skipDuplicates: true,
+  });
+  if (isFullyRefunded(remote)) {
+    await prisma.restaurantSignupUnappliedPayment.updateMany({
+      where: { paymentId: id, requestId: row.id, refundedAt: null },
+      data: { refundStatus: 'REFUNDED', nextAttemptAt: null, refundedAt: new Date() },
     });
-    // A second real payment through the same hosted checkout must go back to its own payer.
-    if (saved.paymentReference && saved.paymentReference !== id) await signupGateway.refund(id);
   }
 }
 
-export async function submitPaidSignup(email: string) {
+export async function submitExistingSignup(email: string) {
   const row = await prisma.restaurantSignupRequest.findFirst({
     where: { email },
     orderBy: { createdAt: 'desc' },
-    select: { id: true, status: true, monthlyFee: true, paymentReference: true, paidAt: true },
+    select: {
+      id: true,
+      status: true,
+      plan: true,
+      trialDays: true,
+      monthlyFee: true,
+      paymentReference: true,
+      paidAt: true,
+    },
   });
-  if (row?.status === 'PENDING') return { requestId: row.id, status: row.status };
+  if (row?.status === 'PENDING')
+    return { requestId: row.id, status: row.status, trialDays: row.trialDays };
+  if (row?.status === 'AWAITING_PAYMENT' && isAvailablePlan(row.plan)) {
+    const trialDays = PLAN_CONFIG[row.plan].trialDays;
+    await prisma.restaurantSignupRequest.updateMany({
+      where: {
+        id: row.id,
+        status: 'AWAITING_PAYMENT',
+        trialDays: null,
+        paidAt: null,
+        paymentReference: null,
+      },
+      data: { trialDays, status: 'PENDING', checkoutUrl: null },
+    });
+    const current = await prisma.restaurantSignupRequest.findUniqueOrThrow({
+      where: { id: row.id },
+      select: { status: true, trialDays: true },
+    });
+    return { requestId: row.id, ...current };
+  }
   if (row?.status !== 'PAID' || !row.paymentReference || !row.paidAt)
     throw new TrialSignupError(
       409,
@@ -213,9 +196,17 @@ export async function processSignupRefund(requestId: string) {
     !row.paymentReference
   )
     return;
-  const id = row.paymentReference;
+  await refundSignupBalance(row.paymentReference, row);
+  await prisma.restaurantSignupRequest.updateMany({
+    where: { id: row.id, status: 'REJECTED', refundStatus: 'FAILED' },
+    data: { refundStatus: 'PENDING' },
+  });
+}
+
+async function refundSignupBalance(id: string, quote: SignupQuote) {
   const remote = await signupGateway.get(id);
-  if (!matchesSignupPayment(remote, id, row)) throw new Error('Evidência de pagamento divergente.');
+  if (!matchesSignupPayment(remote, id, quote))
+    throw new Error('Evidência de pagamento divergente.');
   if (isFullyRefunded(remote)) return reconcileSignupPayment(id);
   if (remote.status !== 'approved') throw new Error('Pagamento indisponível para reembolso.');
   const processing = remote.refunds?.some(
@@ -227,15 +218,15 @@ export async function processSignupRefund(requestId: string) {
     throw new Error('Valor devolvido divergente.');
   if (!processing && refunded < total)
     await signupGateway.refund(id, refunded ? total - refunded : undefined);
-  await prisma.restaurantSignupRequest.updateMany({
-    where: { id: row.id, status: 'REJECTED', refundStatus: 'FAILED' },
-    data: { refundStatus: 'PENDING' },
-  });
   // Confirmation uses the paid resource independently of the refund creation response; webhooks use the same decision.
   await reconcileSignupPayment(id);
 }
 
 export async function drainSignupRefunds() {
+  await Promise.all([drainRejectedSignupRefunds(), drainUnappliedSignupRefunds()]);
+}
+
+async function drainRejectedSignupRefunds() {
   const now = new Date();
   const eligible = {
     status: 'REJECTED' as const,
@@ -260,6 +251,44 @@ export async function drainSignupRefunds() {
       await prisma.restaurantSignupRequest.updateMany({
         where: { id, status: 'REJECTED', refundStatus: { in: ['PENDING', 'FAILED'] } },
         data: { refundStatus: 'FAILED', refundNextAttemptAt: new Date(Date.now() + 10 * 60_000) },
+      });
+    }
+  }
+}
+
+async function drainUnappliedSignupRefunds() {
+  const eligible = {
+    refundStatus: { in: ['PENDING', 'FAILED'] },
+    nextAttemptAt: { lte: new Date() },
+  };
+  const due = await prisma.restaurantSignupUnappliedPayment.findMany({
+    where: eligible,
+    orderBy: { nextAttemptAt: 'asc' },
+    take: 12,
+    select: {
+      paymentId: true,
+      request: { select: { id: true, monthlyFee: true, paymentReference: true, trialDays: true } },
+    },
+  });
+  for (const { paymentId, request } of due) {
+    const lease = new Date(Date.now() + 5 * 60_000);
+    const claimed = await prisma.restaurantSignupUnappliedPayment.updateMany({
+      where: { paymentId, ...eligible },
+      data: { refundStatus: 'PENDING', nextAttemptAt: lease },
+    });
+    if (!claimed.count) continue;
+    try {
+      if (
+        paymentId === request.paymentReference ||
+        (request.trialDays === null && !request.paymentReference)
+      ) {
+        throw new Error('O pagamento não pode ser devolvido como excedente.');
+      }
+      await refundSignupBalance(paymentId, request);
+    } catch {
+      await prisma.restaurantSignupUnappliedPayment.updateMany({
+        where: { paymentId, refundedAt: null, nextAttemptAt: lease },
+        data: { refundStatus: 'FAILED', nextAttemptAt: new Date(Date.now() + 10 * 60_000) },
       });
     }
   }

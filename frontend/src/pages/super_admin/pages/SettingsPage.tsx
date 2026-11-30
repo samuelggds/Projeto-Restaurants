@@ -320,7 +320,7 @@ function SettingsEditor({
             <header>
               <div>
                 <h2>Entrada de restaurantes</h2>
-                <p>O proprietário paga a primeira mensalidade e solicita a abertura pelo site. A equipe avalia o cadastro antes de liberar a loja.</p>
+                <p>O proprietário solicita o teste gratuito pelo site. A aprovação libera a loja e inicia o período de teste do plano escolhido.</p>
               </div>
             </header>
             <a href={superAdminPath('signup-requests')}>Ver solicitações de abertura</a>
@@ -334,7 +334,7 @@ function SettingsEditor({
                 value={draft.defaultTrialDays}
                 onChange={(event) => set('defaultTrialDays', Number(event.target.value))}
               />
-              <small>Aplicável apenas aos fluxos internos que oferecem teste.</small>
+              <small>Os cadastros pelo site têm 7 dias úteis no Entrada e 15 dias úteis no Avançado.</small>
             </label>
           </S.FormCard>
           <S.FormCard>
