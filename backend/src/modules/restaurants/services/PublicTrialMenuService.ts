@@ -4,7 +4,7 @@ import { photoModeSchema } from '../../menuImport/services/menuPhotoExtraction.j
 import { trialMenuMedia } from './trialMenuMedia.js';
 import { menuOwnerKey, menuTokenSchema, TrialSignupError, verifyMenuSession } from './trialSignupCredentials.js';
 import { reserveTrialMenuOperation, menuProductFields, trialMenuStore } from './trialSignupMenuStore.js';
-import { ensureTrialSignupAvailable } from './trialSignupPolicy.js';
+import type { Prisma } from '@prisma/client';
 
 export const trialPreviewSchema = z.strictObject({
   menuToken: menuTokenSchema,
@@ -17,11 +17,10 @@ export const trialGenerateSchema = z.strictObject({
   description: menuProductFields.description.default(''),
 });
 
-export async function ensureDraftOwnerAvailable(email: string) {
-  await ensureTrialSignupAvailable();
+export async function ensureDraftOwnerAvailable(email: string, db: Prisma.TransactionClient = prisma) {
   const [restaurant, user] = await Promise.all([
-    prisma.restaurant.findUnique({ where: { email }, select: { id: true } }),
-    prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true } }),
+    db.restaurant.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true } }),
+    db.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true } }),
   ]);
   if (restaurant || user) throw new TrialSignupError(409, 'Este e-mail já está cadastrado. Acesse sua conta.');
 }
@@ -29,6 +28,10 @@ export async function ensureDraftOwnerAvailable(email: string) {
 async function availableOwnerKey(token: string) {
   const { email } = verifyMenuSession(token);
   await ensureDraftOwnerAvailable(email);
+  const saved = await prisma.restaurantSignupRequest.findFirst({
+    where: { email, status: { in: ['AWAITING_PAYMENT', 'PAID', 'PENDING'] } }, select: { id: true },
+  });
+  if (saved) throw new TrialSignupError(409, 'O cardápio deste cadastro já foi enviado. Acompanhe a solicitação.');
   return menuOwnerKey(email);
 }
 

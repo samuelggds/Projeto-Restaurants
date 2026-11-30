@@ -8,6 +8,9 @@ import LalamoveCredentialController from '../../externalDelivery/controllers/Lal
 const router = Router();
 
 router.use(authMiddleware, superAdminMiddleware);
+router.get('/signup-requests', (req, res) => SuperAdminController.signupRequests(req, res));
+router.patch('/signup-requests/:id', (req, res) => SuperAdminController.reviewSignup(req, res));
+router.post('/signup-requests/:id/refund-retry', (req, res) => SuperAdminController.retrySignupRefund(req, res));
 
 router.get('/dashboard', (req, res, next) => SuperAdminController.dashboard(req, res, next));
 

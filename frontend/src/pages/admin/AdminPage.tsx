@@ -21,6 +21,7 @@ import { EmployeeDrawer } from './components/EmployeeDrawer';
 import { BrandSettings } from './components/BrandSettings';
 import { AdminSettingsContent } from './components/AdminSettingsContent';
 import { AdminSectionGuide } from './components/AdminSectionGuide';
+import { AdminWelcomeVideo } from './components/AdminWelcomeVideo';
 import { adminAreaGuides, adminSettingsGuides } from './config/adminScreenGuides';
 import { PromotionsSettings } from './components/PromotionsSettings';
 const AdminManagement = lazy(() =>
@@ -102,6 +103,7 @@ function hasEstablishmentAddressInput(settings: typeof adminMockSettings) {
 }
 
 export function AdminPage({
+  welcomeAccountKey,
   initialArea = 'overview',
   initialSettings = adminMockSettings,
   restaurantSlug = '',
@@ -828,6 +830,7 @@ export function AdminPage({
             area === 'managed-service'
           }
         >
+          {welcomeAccountKey && <AdminWelcomeVideo key={welcomeAccountKey} showReplay={area === 'help'} />}
           <AdminSectionGuide area={area} section={section} onOpenSettings={(destination) => changeArea('settings', destination)} />
           <Suspense
             fallback={

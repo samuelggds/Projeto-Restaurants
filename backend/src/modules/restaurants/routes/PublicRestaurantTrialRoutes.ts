@@ -5,7 +5,9 @@ import publicRestaurantTrialService, { trialActivationSchema } from '../services
 import { trialChallengeSchema, trialVerificationSchema, TrialSignupError } from '../services/trialSignupCredentials.js';
 import { generateTrialMenuImage, previewTrialMenu, trialGenerateSchema, trialPreviewSchema } from '../services/PublicTrialMenuService.js';
 import { TrialMenuMediaError } from '../services/trialMenuMedia.js';
-import { getTrialSignupAvailability, TrialSignupUnavailableError } from '../services/trialSignupPolicy.js';
+import { signupStatus, verifiedSignupEmail } from '../services/signupStatus.js';
+import { checkoutForSignup, reconcileSignupPayment, submitPaidSignup } from '../services/signupPaymentService.js';
+import { authenticateMercadoPagoWebhook } from '../../payments/providers/mercadoPagoWebhookSignature.js';
 
 const router = Router();
 const limiterOptions = {
@@ -15,11 +17,12 @@ const limiterOptions = {
   message: { error: 'Muitas tentativas. Aguarde alguns minutos antes de tentar novamente.' },
 } as const;
 
-function perEmailLimit(prefix: string, limit: number) {
+function perEmailLimit(prefix: string, limit: number, skipSuccessfulRequests = false) {
   return rateLimit({
     ...distributedRateLimitOptions(prefix),
     ...limiterOptions,
     limit,
+    skipSuccessfulRequests,
     keyGenerator: (req) => typeof req.body?.email === 'string'
       ? req.body.email.trim().toLowerCase().slice(0, 254) : 'invalid',
   });
@@ -31,9 +34,19 @@ router.use((_req, res, next) => {
 });
 const accessLimit = rateLimit({ ...distributedRateLimitOptions('restaurant-trials-ip'), ...limiterOptions, limit: 20 });
 const mediaLimit = rateLimit({ ...distributedRateLimitOptions('restaurant-trial-media-ip'), ...limiterOptions, limit: 60 });
-const verifyLimit = perEmailLimit('restaurant-trial-email-attempts', 8);
+const verifyLimit = perEmailLimit('restaurant-trial-email-attempts', 8, true);
 
-router.get('/availability', accessLimit, async (_req, res) => res.json(await getTrialSignupAvailability()));
+router.post('/status', accessLimit, verifyLimit, async (req, res) => res.json(await signupStatus(verifiedSignupEmail(req.body))));
+router.post('/checkout', accessLimit, verifyLimit, async (req, res) => res.json(await checkoutForSignup(verifiedSignupEmail(req.body))));
+router.post('/submit', accessLimit, verifyLimit, async (req, res) => res.json(await submitPaidSignup(verifiedSignupEmail(req.body))));
+router.post('/payment-webhook', async (req, res) => {
+  const id = authenticateMercadoPagoWebhook(req, res);
+  if (!id) return;
+  if (req.body?.type === 'payment' || req.query.type === 'payment') await reconcileSignupPayment(id);
+  res.sendStatus(200);
+});
+
+router.get('/availability', accessLimit, (_req, res) => res.json({ available: true, manualApproval: true }));
 
 router.post('/challenge', accessLimit, perEmailLimit('restaurant-trial-email-sends', 3), async (req, res, next) => {
   const parsed = trialChallengeSchema.safeParse(req.body);
@@ -63,11 +76,11 @@ router.post('/menu-image', mediaLimit, async (req, res) => {
   return res.json(await generateTrialMenuImage(parsed.data));
 });
 
-router.post('/activate', accessLimit, verifyLimit, async (req, res, next) => {
+router.post(['/requests', '/activate'], accessLimit, verifyLimit, async (req, res, next) => {
   const parsed = trialActivationSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
   try {
-    const { result, created } = await publicRestaurantTrialService.activate(parsed.data);
+    const { result, created } = await publicRestaurantTrialService.register(parsed.data);
     return res.status(created ? 201 : 200).json(result);
   } catch (error) {
     return next(error);
@@ -75,9 +88,6 @@ router.post('/activate', accessLimit, verifyLimit, async (req, res, next) => {
 });
 
 router.use(((error, _req, res, next) => {
-  if (error instanceof TrialSignupUnavailableError) {
-    return res.status(403).json({ error: error.message, code: 'TRIAL_SIGNUP_UNAVAILABLE' });
-  }
   if (error instanceof TrialSignupError) return res.status(error.status).json({ error: error.message, code: error.code });
   if (error instanceof TrialMenuMediaError) return res.status(error.status).json({ error: error.message });
   return next(error);

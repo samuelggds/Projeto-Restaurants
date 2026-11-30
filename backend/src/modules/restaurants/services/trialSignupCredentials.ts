@@ -70,8 +70,8 @@ export function verifyMenuSession(token: string, expectedEmail?: string) {
   } catch {
     throw invalid();
   }
-  if (typeof claims === 'string' || !claims.sub || !claims.jti || (expectedEmail && claims.sub !== expectedEmail)) throw invalid();
-  return { email: claims.sub, id: claims.jti };
+  if (typeof claims === 'string' || !claims.sub || !claims.jti || !claims.exp || (expectedEmail && claims.sub !== expectedEmail)) throw invalid();
+  return { email: claims.sub, id: claims.jti, expiresAt: new Date(claims.exp * 1000).toISOString() };
 }
 
 export function menuOwnerKey(email: string) {

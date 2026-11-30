@@ -15,7 +15,19 @@ export const reviewedTrialItemsSchema = z.array(z.strictObject({
   price: z.number().positive().max(100000).multipleOf(0.01),
   imageId: z.uuid().nullish(),
 })).min(1).max(100);
-export type ReviewedTrialMenu = { ownerKey: string; items: z.infer<typeof reviewedTrialItemsSchema> };
+export type ReviewedTrialMenu = { ownerKey: string; items: z.infer<typeof reviewedTrialItemsSchema>; requestId?: string };
+
+export async function retainRequestedMenuImages(tx: Prisma.TransactionClient, requestId: string, menu: ReviewedTrialMenu) {
+  const ids = [...new Set(menu.items.flatMap((item) => item.imageId ? [item.imageId] : []))];
+  if (ids.length) {
+    const updated = await tx.trialSignupMenuAsset.updateMany({
+      where: { id: { in: ids }, ownerKey: menu.ownerKey, requestId: null, image: { not: null }, expiresAt: { gt: new Date() } },
+      data: { requestId },
+    });
+    if (updated.count !== ids.length) throw new TrialSignupError(409, 'Uma foto expirou ou não pertence a este cadastro. Confira as fotos selecionadas.', 'TRIAL_MENU_IMAGE_UNAVAILABLE');
+  }
+  await tx.trialSignupMenuAsset.deleteMany({ where: { ownerKey: menu.ownerKey, requestId: null } });
+}
 
 // Fixed 24h windows survive restarts and new OTPs. Every provider attempt counts,
 // including an ambiguous timeout. The transaction rolls both counters back on denial.
@@ -55,13 +67,13 @@ export const trialMenuStore = {
         VALUES (${imageId}::uuid, ${ownerKey}, ${fingerprint}, now() + interval '2 hours')
         ON CONFLICT ("ownerKey", "fingerprint") DO UPDATE SET
           "id" = EXCLUDED."id", "image" = NULL, "expiresAt" = EXCLUDED."expiresAt"
-        WHERE "TrialSignupMenuAsset"."expiresAt" <= now()`;
+        WHERE "TrialSignupMenuAsset"."requestId" IS NULL AND "TrialSignupMenuAsset"."expiresAt" <= now()`;
       if (inserted) {
         await reserveTrialMenuOperation(tx, ownerKey, 'generate');
         return { imageId, image: null };
       }
       const [existing] = await tx.$queryRaw<{ id: string; image: string | null }[]>`
-        SELECT "id", "image" FROM "TrialSignupMenuAsset" WHERE "ownerKey" = ${ownerKey} AND "fingerprint" = ${fingerprint}`;
+        SELECT "id", "image" FROM "TrialSignupMenuAsset" WHERE "ownerKey" = ${ownerKey} AND "fingerprint" = ${fingerprint} AND "requestId" IS NULL`;
       if (!existing?.image) throw new TrialSignupError(409, 'A foto deste produto já está sendo gerada. Aguarde e tente novamente.');
       return { imageId: existing.id, image: existing.image };
     });
@@ -94,13 +106,16 @@ export async function saveReviewedTrialMenu(tx: Prisma.TransactionClient, restau
     SELECT ${restaurantId}, p."categoryId", p.name, NULLIF(p.description, ''), p.price, a.image, 'COMPLETE', now()
     FROM jsonb_to_recordset(${JSON.stringify(products)}::jsonb)
       AS p("categoryId" integer, name text, description text, price numeric, "imageId" uuid)
-    LEFT JOIN "TrialSignupMenuAsset" a ON a.id = p."imageId" AND a."ownerKey" = ${menu.ownerKey} AND a."expiresAt" > now()
+    LEFT JOIN "TrialSignupMenuAsset" a ON a.id = p."imageId" AND
+      ${menu.requestId ? Prisma.sql`a."requestId" = ${menu.requestId}::uuid` :
+        Prisma.sql`a."requestId" IS NULL AND a."ownerKey" = ${menu.ownerKey} AND a."expiresAt" > now()`}
     WHERE p."imageId" IS NULL OR a.image IS NOT NULL`;
   if (inserted !== products.length) throw new TrialSignupError(409, 'Uma das fotos selecionadas expirou ou não pertence a este cadastro. Remova ou gere a foto novamente.', 'TRIAL_MENU_IMAGE_UNAVAILABLE');
-  await tx.$executeRaw`DELETE FROM "TrialSignupMenuAsset" WHERE "ownerKey" = ${menu.ownerKey}`;
+  await tx.trialSignupMenuAsset.deleteMany({ where: menu.requestId
+    ? { requestId: menu.requestId } : { ownerKey: menu.ownerKey, requestId: null } });
 }
 
 export function cleanExpiredTrialMenuImages() {
-  return prisma.$executeRaw`DELETE FROM "TrialSignupMenuAsset" WHERE id IN
-    (SELECT id FROM "TrialSignupMenuAsset" WHERE "expiresAt" <= now() ORDER BY "expiresAt" LIMIT 1000)`;
+  return prisma.$executeRaw`DELETE FROM "TrialSignupMenuAsset" WHERE "requestId" IS NULL AND id IN
+    (SELECT id FROM "TrialSignupMenuAsset" WHERE "requestId" IS NULL AND "expiresAt" <= now() ORDER BY "expiresAt" LIMIT 1000)`;
 }

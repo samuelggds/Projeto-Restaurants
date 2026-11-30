@@ -1,5 +1,6 @@
 import axios from 'axios';
 import api from './api';
+import { createPersistentImageDataUrl, isBundledRestaurantPhoto } from '../utils/persistentImage';
 
 export const IMAGE_ENHANCEMENT_TIMEOUT_MS = 180_000;
 
@@ -32,6 +33,14 @@ function normalizeImageEnhancementError(error: unknown) {
 
 async function enhanceImage(path: string, imageDataUrl: string) {
   try {
+    if (isBundledRestaurantPhoto(imageDataUrl)) {
+      const image = await fetch(imageDataUrl, { redirect: 'error' });
+      if (!image.ok) throw new Error('Não foi possível carregar a foto inicial do restaurante.');
+      const blob = await image.blob();
+      imageDataUrl = await createPersistentImageDataUrl(
+        new File([blob], 'foto-inicial.webp', { type: blob.type }), 1920,
+      );
+    }
     const response = await api.post(path, { imageDataUrl }, requestConfig);
     return String(response.data?.imageDataUrl || '');
   } catch (error) {

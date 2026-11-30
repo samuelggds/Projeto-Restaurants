@@ -2,6 +2,7 @@ export const SUPER_ADMIN_VIEWS = [
   'overview',
   'sales-leads',
   'restaurants',
+  'signup-requests',
   'domains',
   'managed-service',
   'delivery-partners',

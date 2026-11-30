@@ -193,7 +193,7 @@ export function useSignupMenu() {
         !Number.isFinite(price) ||
         price <= 0
       ) {
-        throw new Error('Confira o nome, a categoria e o preço de cada produto antes de ativar.');
+        throw new Error('Confira o nome, a categoria e o preço de cada produto antes de continuar.');
       }
       return {
         name: name.trim(),

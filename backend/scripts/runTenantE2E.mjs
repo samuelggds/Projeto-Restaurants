@@ -118,7 +118,7 @@ async function collectE2ETests({
         entry.isFile() &&
         entry.name.endsWith('.e2e.ts') &&
         (!salesLeadsOnly || entry.name === 'salesLeads.e2e.ts') &&
-        (!restaurantTrialsOnly || entry.name === 'restaurantTrial.e2e.ts') &&
+        (!restaurantTrialsOnly || ['restaurantTrial.e2e.ts', 'restaurantSignupPayment.e2e.ts', 'restaurantSignupReview.e2e.ts'].includes(entry.name)) &&
         (!scaleOnly || entry.name === 'runtimeScale.e2e.ts') &&
         (aiSecurityOnly ? entry.name.startsWith('restaurantWhatsappAi') :
           (rlsOnly ? entry.name.endsWith('.rls.e2e.ts') : !entry.name.endsWith('.rls.e2e.ts'))),

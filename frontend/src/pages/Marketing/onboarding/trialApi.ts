@@ -1,6 +1,7 @@
 import axios from 'axios';
 import api from '../../../Services/api';
 import { toUserFacingErrorMessage } from '../../../shared/errors/userFacingError';
+import { isValidPaymentLink } from '../../../shared/security/paymentLink';
 import type { RestaurantCategory } from '../../../config/restaurantCategory';
 
 export type TrialPlanCode = 'BASICO' | 'PREMIUM';
@@ -8,7 +9,6 @@ export type TrialPlan = {
   code: TrialPlanCode;
   name: string;
   monthlyFee: number;
-  trialDays: number;
 };
 export type TrialChallenge = { challenge: string; expiresInMinutes: number };
 export type TrialAccess = { adminPath: string; menuPath: string; trialEndsAt: string };
@@ -28,10 +28,10 @@ export type TrialDetails = {
   restaurantName: string;
   ownerName: string;
   whatsapp: string;
+  whatsappNotifications: boolean;
   category: RestaurantCategory;
   plan: TrialPlanCode;
   quotedMonthlyFee: number;
-  quotedTrialDays: number;
 };
 
 // Public signup is independent of any restaurant session already open in this browser.
@@ -50,7 +50,7 @@ export async function getTrialAvailability(signal: AbortSignal) {
   if (typeof data?.available !== 'boolean' || typeof data?.manualApproval !== 'boolean') {
     throw new Error('Disponibilidade não confirmada.');
   }
-  return data.available && !data.manualApproval ? 'enabled' : 'contact';
+  return data.available ? 'enabled' : 'contact';
 }
 
 export async function loadTrialPlans(signal: AbortSignal): Promise<TrialPlan[]> {
@@ -63,9 +63,7 @@ export async function loadTrialPlans(signal: AbortSignal): Promise<TrialPlan[]> 
       typeof plan.name === 'string' &&
       plan.name.trim() &&
       Number.isFinite(plan.monthlyFee) &&
-      plan.monthlyFee >= 0 &&
-      Number.isInteger(plan.trialDays) &&
-      plan.trialDays > 0,
+      plan.monthlyFee > 0,
   );
 }
 
@@ -126,29 +124,90 @@ export async function generateTrialProductPhoto(
   return data;
 }
 
-type TrialProof =
+export type TrialProof =
   | { challenge: string; code: string }
   | {
       menuToken: string;
       menuItems?: TrialMenuProduct[];
     };
 
-export async function activateTrial(
-  payload: TrialDetails & { password: string } & TrialProof,
-): Promise<TrialAccess> {
-  const { data } = await axios.post('/restaurant-trials/activate', payload, publicRequest());
-  const adminPath =
-    typeof data?.adminPath === 'string' &&
-    data.adminPath.match(/^\/(?<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\/admin\/[\w-]+$/);
-  if (
-    !adminPath ||
-    data.menuPath !== '/' + adminPath.groups?.slug ||
-    typeof data.trialEndsAt !== 'string' ||
-    !Number.isFinite(Date.parse(data.trialEndsAt))
-  ) {
-    throw new Error('Ativação não confirmada.');
+export type OpeningStatus = {
+  status: 'AWAITING_PAYMENT' | 'PAID' | 'PENDING' | 'APPROVED' | 'REJECTED';
+  plan?: TrialPlanCode;
+  monthlyFee?: number;
+  adminPath?: string;
+  refundStatus?: 'PENDING' | 'FAILED' | 'REFUNDED' | null;
+  rejectionReason?: string;
+};
+export type OpeningReceipt = OpeningStatus & TrialMenuSession & { requestId: string };
+export type TrackingProof = { email: string } & (
+  { challenge: string; code: string } | { menuToken: string }
+);
+
+function readOpeningStatus(data: OpeningStatus): OpeningStatus {
+  if (['AWAITING_PAYMENT', 'PAID', 'PENDING'].includes(data?.status)) {
+    const validPlan = data.plan === 'BASICO' || data.plan === 'PREMIUM';
+    return {
+      status: data.status,
+      ...(validPlan && Number.isFinite(data.monthlyFee) && data.monthlyFee > 0
+        ? { plan: data.plan, monthlyFee: data.monthlyFee }
+        : {}),
+    };
   }
-  return data;
+  if (data?.status === 'REJECTED') {
+    return {
+      status: data.status,
+      refundStatus: data.refundStatus ?? null,
+      rejectionReason: typeof data.rejectionReason === 'string' ? data.rejectionReason : undefined,
+    };
+  }
+  if (data?.status === 'APPROVED') {
+    if (!data.adminPath) return { status: 'APPROVED' };
+    if (
+      typeof data.adminPath === 'string' &&
+      /^\/[a-z0-9]+(?:-[a-z0-9]+)*\/admin\/[\w-]+$/u.test(data.adminPath)
+    )
+      return { status: 'APPROVED', adminPath: data.adminPath };
+  }
+  throw new Error('Não foi possível confirmar a situação do cadastro.');
+}
+
+export async function requestRestaurantOpening(
+  payload: TrialDetails & { password: string } & TrialProof,
+): Promise<OpeningReceipt> {
+  const { data } = await axios.post('/restaurant-trials/requests', payload, publicRequest());
+  if (
+    typeof data?.requestId !== 'string' ||
+    !data.requestId ||
+    typeof data.menuToken !== 'string' ||
+    !data.menuToken ||
+    !Number.isFinite(Date.parse(data.expiresAt))
+  )
+    throw new Error('Cadastro não confirmado.');
+  return {
+    ...readOpeningStatus(data),
+    requestId: data.requestId,
+    menuToken: data.menuToken,
+    expiresAt: data.expiresAt,
+  };
+}
+
+export async function checkOpeningStatus(proof: TrackingProof): Promise<OpeningStatus> {
+  const { data } = await axios.post('/restaurant-trials/status', proof, publicRequest());
+  return readOpeningStatus(data);
+}
+
+export async function checkoutRestaurantOpening(proof: TrackingProof) {
+  const { data } = await axios.post('/restaurant-trials/checkout', proof, publicRequest());
+  if (!isValidPaymentLink(data?.checkoutUrl, true)) {
+    throw new Error('Link de pagamento inválido.');
+  }
+  return data.checkoutUrl as string;
+}
+
+export async function submitRestaurantOpening(proof: TrackingProof) {
+  const { data } = await axios.post('/restaurant-trials/submit', proof, publicRequest());
+  return readOpeningStatus(data);
 }
 
 export function trialRequestError(error: unknown, fallback: string) {

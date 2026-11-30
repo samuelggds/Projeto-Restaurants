@@ -1,0 +1,25 @@
+.gx-welcome-video {
+  box-sizing: border-box;
+  width: min(960px, calc(100% - 24px));
+  max-width: 100%;
+  max-height: 92dvh;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: #fff;
+  color: #241e1b;
+  box-shadow: 0 24px 72px #17100e55;
+}
+.gx-welcome-video::backdrop { background: #160e0bba; }
+.gx-welcome-video__content { padding: clamp(12px, 3vw, 24px); }
+.gx-welcome-video header, .gx-welcome-replay { display: flex; align-items: center; gap: 12px; }
+.gx-welcome-video header { justify-content: space-between; margin-bottom: 12px; }
+.gx-welcome-video h2 { margin: 0; font-family: inherit; font-size: clamp(18px, 3vw, 26px); font-weight: 700; line-height: 1.2; }
+.gx-welcome-video header button, .gx-welcome-replay {
+  border: 1px solid #ded8d4; border-radius: 10px; background: #fff; color: #382722; cursor: pointer;
+}
+.gx-welcome-video header button { display: grid; place-content: center; width: 42px; height: 42px; }
+.gx-welcome-video video { display: block; width: 100%; max-height: 65dvh; aspect-ratio: 16/9; background: #101010; border-radius: 8px; }
+.gx-welcome-video p { margin: 12px 0 0; font-size: 0.9rem; }
+.gx-welcome-replay { justify-self: start; padding: 11px 16px; margin-bottom: 12px; font: inherit; }

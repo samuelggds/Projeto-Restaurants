@@ -135,7 +135,7 @@ test('branding do ADMIN com BILLING retorna somente identidade após grant váli
     if (select.settings) return {
       id: 7, slug: 'north-pizza', name: 'North Pizza',
       description: 'Pizza artesanal',
-      logo: 'data:image/png;base64,YWJj',
+      logo: '/marketing-vitrines/cardapios/pizza.webp',
       coverImage: 'data:image/webp;base64,YWJj',
       settings: { primaryColor: '#ab482a' },
     };
@@ -149,7 +149,7 @@ test('branding do ADMIN com BILLING retorna somente identidade após grant váli
   assert.deepEqual(result, {
     restaurant: {
       name: 'North Pizza', description: 'Pizza artesanal',
-      logo: 'data:image/png;base64,YWJj',
+      logo: '/marketing-vitrines/cardapios/pizza.webp',
       coverImage: 'data:image/webp;base64,YWJj',
     },
     primaryColor: '#ab482a',

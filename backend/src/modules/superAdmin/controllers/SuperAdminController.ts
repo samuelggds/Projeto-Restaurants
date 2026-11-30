@@ -12,6 +12,7 @@ import updateAdministratorAccessService from '../services/UpdateAdministratorAcc
 import sendSuperAdminSupportMessageService from '../services/SendSuperAdminSupportMessageService.js';
 import adminPortalAccessService from '../../adminPortal/services/AdminPortalAccessService.js';
 import type { AuditContext } from '../repositories/SuperAdminRepository.js';
+import { listRestaurantSignups, reviewRestaurantSignup, retryRestaurantSignupRefund } from '../services/ReviewRestaurantSignupService.js';
 
 function firstParameter(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
@@ -32,6 +33,19 @@ function auditContext(req: Request): AuditContext {
 }
 
 export class SuperAdminController {
+  async signupRequests(req: Request, res: Response) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(await listRestaurantSignups(req.query));
+  }
+
+  async reviewSignup(req: Request, res: Response) {
+    return res.json(await reviewRestaurantSignup(firstParameter(req.params.id), req.body, auditContext(req)));
+  }
+
+  async retrySignupRefund(req: Request, res: Response) {
+    return res.json(await retryRestaurantSignupRefund(firstParameter(req.params.id), auditContext(req)));
+  }
+
   async dashboard(_req: Request, res: Response, next: NextFunction) {
     try {
       return res.status(200).json(await getSuperAdminDashboardService.execute());

@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { json, Router } from 'express';
 
 import { authMiddleware } from '../../../middlewares/authMiddleware.js';
 
@@ -29,6 +29,7 @@ import GetOperationalRestaurantSettingsController from '../controllers/GetOperat
 import { publicRestaurantBillingMiddleware } from '../../../middlewares/publicRestaurantBillingMiddleware.js';
 
 const router = Router();
+const settingsBody = json({ limit: '1536kb' });
 
 router.get('/public/default/revision', publicRestaurantBillingMiddleware, (req, res) =>
   GetPublicRestaurantSettingsRevisionController.handle(req, res),
@@ -62,7 +63,7 @@ router.get('/operational', authMiddleware, staffMiddleware, (req, res) =>
   GetOperationalRestaurantSettingsController.handle(req, res),
 );
 
-router.post('/', authMiddleware, adminMiddleware, (req, res) =>
+router.post('/', authMiddleware, adminMiddleware, settingsBody, (req, res) =>
   CreateRestaurantSettingsController.handle(req, res),
 );
 
@@ -164,7 +165,7 @@ router.post('/whatsapp/connection/disconnect', authMiddleware, adminMiddleware, 
   EvolutionWhatsappConnectionController.disconnect(req, res),
 );
 
-router.put('/:id', authMiddleware, adminMiddleware, (req, res) =>
+router.put('/:id', authMiddleware, adminMiddleware, settingsBody, (req, res) =>
   UpdateRestaurantSettingsController.handle(req, res),
 );
 

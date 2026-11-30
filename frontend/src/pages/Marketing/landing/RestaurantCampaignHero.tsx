@@ -43,9 +43,10 @@ export function RestaurantCampaignHero({
               da retirada e do delivery em um só painel.
             </p>
             <div className="gx-campaign-actions">
-              <a className="gx-campaign-primary" href={RESTAURANT_TRIAL_PATH}>Ativar meu restaurante</a>
+              <a className="gx-campaign-primary" href={RESTAURANT_TRIAL_PATH}>Cadastrar meu restaurante</a>
               {showcase && <a className="gx-campaign-secondary" href="#vitrines">Testar os cardápios</a>}
             </div>
+            <a className="gx-campaign-tracking" href={RESTAURANT_TRIAL_PATH + '?acompanhar=1'}>Acompanhar solicitação</a>
           </div>
           <div className="gx-campaign-ticket" aria-hidden="true">
             <ReceiptText size={21} />

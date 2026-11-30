@@ -48,7 +48,10 @@ export async function mockAuthRefresh(page: Page, userId: number, accessToken: s
     // these established fixtures must explicitly answer that the one-time tour
     // has already been consumed. Keeping this here preserves each scenario's
     // strict unexpected-request guard for every other endpoint.
-    if (pathname === '/auth/employee-onboarding/claim' && request.method() === 'POST') {
+    if (
+      (pathname === '/auth/employee-onboarding/claim' || pathname === '/auth/admin-welcome/claim') &&
+      request.method() === 'POST'
+    ) {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',

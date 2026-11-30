@@ -17,7 +17,7 @@ export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; r
       </h2>
       <p>
         {review
-          ? 'Confira os nomes, descrições e preços. Os produtos abaixo vão compor o cardápio do seu restaurante na ativação.'
+          ? 'Confira os nomes, descrições e preços. Os produtos abaixo vão compor o cardápio do seu restaurante.'
           : 'Envie uma foto de cada página do cardápio ou dos seus pratos. Depois de confirmar seu e-mail, você revisa os produtos e pode gerar fotos com IA. Se preferir, comece com o modelo do seu tipo de restaurante.'}
       </p>
       <fieldset className="gx-trial__fields" disabled={blocked}>
@@ -194,7 +194,7 @@ export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; r
         {review && menu.items.length > 0 && (
           <span className="gx-trial__hint">
             A IA usa o nome e a descrição para criar uma foto ilustrativa do prato. Você também pode
-            ativar com produtos sem foto.
+            continuar com produtos sem foto.
           </span>
         )}
       </fieldset>

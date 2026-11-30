@@ -53,6 +53,7 @@ import {
 } from './pages';
 import type { SuperAdminModuleProps, SuperAdminView } from './types';
 import { SalesLeadsPage } from './pages/SalesLeadsPage';
+import { RestaurantSignupQueue } from './pages/RestaurantSignupQueue';
 import { LalamoveReviewPage } from './pages/LalamoveReviewPage';
 import * as S from './SuperAdmin.styles';
 import { QuickSearch } from './components/QuickSearch';
@@ -62,6 +63,7 @@ const navigation = [
   ['overview', 'Visão geral', BarChart3],
   ['sales-leads', 'Contatos comerciais', Inbox],
   ['restaurants', 'Restaurantes', Building2],
+  ['signup-requests', 'Solicitações de abertura', FileSearch],
   ['domains', 'Domínios', Globe2],
   ['managed-service', 'Implantações e atualizações', Handshake],
   ['delivery-partners', 'Entregadores parceiros', Truck],
@@ -77,6 +79,7 @@ const navigation = [
 const navigationSections: Partial<Record<SuperAdminView, string>> = {
   overview: 'Visão da plataforma',
   restaurants: 'Gestão',
+  'signup-requests': 'Gestão',
   domains: 'Gestão',
   'managed-service': 'Gestão',
   'delivery-partners': 'Gestão',
@@ -84,6 +87,7 @@ const navigationSections: Partial<Record<SuperAdminView, string>> = {
 };
 
 const titles: Record<SuperAdminView, [title: string, description: string]> = {
+  'signup-requests': ['Solicitações de abertura', 'Avalie os cadastros pagos e acompanhe os estornos das solicitações recusadas.'],
   'sales-leads': [
     'Contatos comerciais',
     'Acompanhe o interesse de novos restaurantes e organize o retorno da equipe comercial.',
@@ -294,6 +298,8 @@ export function SuperAdminModule({
         return (
           <RestaurantsPage data={data} onSelect={(item) => setSelectedRestaurantId(item.id)} />
         );
+      case 'signup-requests':
+        return <RestaurantSignupQueue />;
       case 'domains':
         return <DomainsPage data={data} />;
       case 'managed-service':

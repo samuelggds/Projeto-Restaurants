@@ -24,3 +24,17 @@ test('rejeita URL blob temporária', () => {
 test('rejeita texto que não representa imagem', () => {
   assert.throws(() => normalizeRestaurantImage('logo-local'), /inválido/);
 });
+
+test('preserva fotos do catálogo inicial ao atualizar a marca e os banners', () => {
+  for (const image of [
+    '/cardapio-inicial/espresso.webp',
+    '/marketing-vitrines/cardapios/acai.webp',
+    '/marketing-vitrines/hero-restaurantes-1440.webp',
+    '/demo/pizza-hero.webp',
+  ]) {
+    assert.equal(normalizeRestaurantImage(image), image);
+  }
+  for (const image of ['/outra-pasta/logo.webp', '/demo/../marca.webp', '//site.test/logo.webp', '/demo/logo.svg']) {
+    assert.throws(() => normalizeRestaurantImage(image), /inválido/);
+  }
+});

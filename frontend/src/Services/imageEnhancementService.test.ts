@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AxiosError } from 'axios';
 import api from './api';
 import imageEnhancementService, { IMAGE_ENHANCEMENT_TIMEOUT_MS } from './imageEnhancementService';
+import * as persistentImage from '../utils/persistentImage';
 
 vi.mock('./api', () => ({
   default: { post: vi.fn() },
@@ -9,6 +10,25 @@ vi.mock('./api', () => ({
 
 describe('imageEnhancementService', () => {
   beforeEach(() => vi.clearAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('envia a imagem local do ramo como arquivo para melhorar um banner inicial', async () => {
+    const image = 'data:image/webp;base64,UklGRg==';
+    const fetchImage = vi.fn().mockResolvedValue({
+      ok: true, blob: async () => new Blob(['RIFF'], { type: 'image/webp' }),
+    });
+    vi.stubGlobal('fetch', fetchImage);
+    const encode = vi.spyOn(persistentImage, 'createPersistentImageDataUrl').mockResolvedValue(image);
+    vi.mocked(api.post).mockResolvedValue({ data: { imageDataUrl: image } });
+    const source = '/marketing-vitrines/cardapios/pizza.webp';
+    await expect(imageEnhancementService.enhanceBannerImage(source)).resolves.toBe(image);
+    expect(fetchImage).toHaveBeenCalledWith(source, { redirect: 'error' });
+    expect(encode).toHaveBeenCalledWith(expect.any(File), 1920);
+    expect(api.post).toHaveBeenCalledWith('/image-enhancement/banner', { imageDataUrl: image }, expect.any(Object));
+  });
 
   it('usa o fluxo de IA específico para banners promocionais', async () => {
     vi.mocked(api.post).mockResolvedValue({

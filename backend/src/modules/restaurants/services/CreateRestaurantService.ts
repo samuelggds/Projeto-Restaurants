@@ -12,9 +12,10 @@ import platformPlanCatalogService from '../../billing/services/PlatformPlanCatal
 import { addBusinessDays, addDays } from '../../billing/utils/dateUtils.js';
 import { isAvailablePlan } from '../../billing/config/planConfig.js';
 import adminPortalAccessService from '../../adminPortal/services/AdminPortalAccessService.js';
-import { seedRestaurantTrialMenu } from './seedRestaurantTrialMenu.js';
-import { saveReviewedTrialMenu, type ReviewedTrialMenu } from './trialSignupMenuStore.js';
+import { initializeRestaurantStorefront } from './initializeRestaurantStorefront.js';
+import type { ReviewedTrialMenu } from './trialSignupMenuStore.js';
 import { ensureTrialSignupAvailable } from './trialSignupPolicy.js';
+import { initialStorefronts } from './initialStorefronts.js';
 
 type CreateRestaurantPayload = z.infer<typeof createRestaurantSchema>;
 
@@ -130,8 +131,10 @@ export class CreateRestaurantService {
       const requiredSlug = requireDefined(parsedRestaurant.slug, 'Slug do restaurante é obrigatório.');
       const requiredEmail = requireDefined(parsedRestaurant.email, 'Email do restaurante é obrigatório.');
       const { category, ...restaurantFields } = parsedRestaurant;
+      const storefront = initialStorefronts[category];
 
       const restaurantCreateData: Prisma.RestaurantUncheckedCreateInput = {
+        ...(trial && { logo: storefront.logo, coverImage: storefront.coverImage }),
         ...restaurantFields,
         name: requiredName,
         slug: requiredSlug,
@@ -174,11 +177,7 @@ export class CreateRestaurantService {
       );
 
       if (trial) {
-        await tx.restaurantSettings.create({
-          data: { restaurantId: createdRestaurant.id, isOpenForOrders: false },
-        });
-        if (trial.menu) await saveReviewedTrialMenu(tx, createdRestaurant.id, trial.menu);
-        else await seedRestaurantTrialMenu(tx, createdRestaurant.id, category);
+        await initializeRestaurantStorefront(tx, createdRestaurant.id, category, trial.menu);
         await adminPortalAccessService.recordKey(tx, createdRestaurant, trial.portalKey, 'ADMIN', {
           actorUserId: createdAdmin.id,
         });

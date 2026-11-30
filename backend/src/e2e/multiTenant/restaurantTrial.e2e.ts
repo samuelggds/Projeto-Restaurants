@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import nodemailer from 'nodemailer';
+import bcrypt from 'bcrypt';
 import { randomUUID } from 'node:crypto';
 import { trialMenuMedia } from '../../modules/restaurants/services/trialMenuMedia.js';
 import { menuOwnerKey } from '../../modules/restaurants/services/trialSignupCredentials.js';
@@ -12,13 +13,13 @@ after(async () => {
   await runtimePrisma.$disconnect();
 });
 
-test('ativação pública cria uma única loja, exige e-mail, preserva a escolha do ramo e permite login pelo portal', async (t) => {
+test('o cadastro verificado guarda a solicitação e a senha protegida até o pagamento, mesmo com autoativação desabilitada', async (t) => {
   await resetTenantE2EDatabase();
   await prisma.platformSettings.create({
-    data: { id: 1, allowRestaurantSignup: true, requireManualApproval: false },
+    data: { id: 1, allowRestaurantSignup: false, requireManualApproval: true },
   });
   await prisma.platformPlan.create({
-    data: { code: 'BASICO', name: 'Entrada', description: 'Plano público', features: [], monthlyFee: 79.9, trialDays: 7 },
+    data: { code: 'BASICO', name: 'Entrada', description: 'Plano público', features: [], monthlyFee: 79.9, trialDays: 0 },
   });
   process.env.SMTP_HOST = 'test.invalid';
   process.env.SMTP_USER = 'teste@example.test';
@@ -44,47 +45,42 @@ test('ativação pública cria uma única loja, exige e-mail, preserva a escolha
   const payload = {
     email, challenge: issued.data.challenge, code, restaurantName: 'Padaria do Teste',
     ownerName: 'Chef Teste', password: 'PaoComGeleia20!', whatsapp: '11999999999', category: 'PADARIA',
-    plan: 'BASICO', quotedMonthlyFee: 79.9, quotedTrialDays: 7,
+    plan: 'BASICO', quotedMonthlyFee: 79.9,
   };
-  const attempts = await Promise.all([post('/restaurant-trials/activate', payload), post('/restaurant-trials/activate', payload)]);
+  const availability = await apiRequest(app.baseUrl, '/restaurant-trials/availability');
+  assert.deepEqual(availability.data, { available: true, manualApproval: true });
+  const changed = await post('/restaurant-trials/requests', { ...payload, quotedMonthlyFee: 5 });
+  assert.equal(changed.response.status, 409);
+  assert.equal(changed.data.code, 'TRIAL_PLAN_CHANGED');
+  const attempts = await Promise.all([post('/restaurant-trials/requests', payload), post('/restaurant-trials/activate', payload)]);
   assert.deepEqual(attempts.map((a) => a.response.status).sort(), [200, 201], JSON.stringify(attempts.map((a) => a.data.error)));
-  assert.deepEqual(attempts[0].data, attempts[1].data);
-  const { adminPath, menuPath } = attempts[0].data;
-  const slug = menuPath.slice(1);
-  const key = adminPath.split('/').at(-1);
-  const restaurant = await prisma.restaurant.findUniqueOrThrow({
-    where: { email }, include: { settings: true, subscription: true, products: true, users: true },
-  });
-  assert.equal(restaurant.users.length, 1);
-  assert.equal(restaurant.users[0].role, 'ADMIN');
-  assert.ok(restaurant.users[0].emailVerifiedAt);
-  assert.equal(restaurant.settings?.isOpenForOrders, false);
-  assert.equal(restaurant.subscription?.status, 'TESTE');
+  assert.equal(attempts[0].data.requestId, attempts[1].data.requestId);
+  assert.deepEqual(Object.keys(attempts[0].data).sort(), ['expiresAt','menuToken','monthlyFee','plan','requestId','status']);
+  assert.equal(attempts[0].data.status, 'AWAITING_PAYMENT');
+  assert.equal(attempts[0].data.plan, 'BASICO');
+  assert.equal(attempts[0].data.monthlyFee, 79.9);
+  const row = await prisma.restaurantSignupRequest.findUniqueOrThrow({ where: { id: attempts[0].data.requestId } });
+  assert.equal(row.email, email);
+  assert.equal(row.category, 'PADARIA');
+  assert.equal(Number(row.monthlyFee), 79.9);
+  assert.ok(await bcrypt.compare(payload.password, row.passwordHash!));
+  assert.equal(row.paidAt, null);
+  assert.equal(row.decidedAt, null);
+  assert.equal(row.restaurantId, null);
+  assert.equal(row.menuItems, null);
+  assert.equal(await prisma.restaurant.count(), 0);
+  assert.equal(await prisma.user.count(), 0);
+  assert.equal(await prisma.subscription.count(), 0);
   assert.equal(await prisma.invoice.count(), 0);
-  assert.equal(await prisma.order.count(), 0);
-  assert.ok(restaurant.products.length > 1 && restaurant.products.every((p) => p.image && p.restaurantId === restaurant.id));
-  const exchanged = await post(`/admin-portal/${slug}/exchange`, { key });
-  assert.equal(exchanged.response.status, 200);
-  assert.equal(exchanged.data.restaurantId, restaurant.id);
-  const login = await post('/auth/login', { email, password: payload.password, restaurantSlug: slug });
-  assert.equal(login.response.status, 200);
-  assert.equal(login.data.mfaRequired, true);
-  assert.ok(!login.data.token);
-  const verified = await post('/auth/login/verify-2fa', { mfaToken: login.data.mfaToken, code });
-  assert.equal(verified.response.status, 200);
-  assert.equal(verified.data.user.restaurantId, restaurant.id);
-  assert.match(verified.response.headers.get('set-cookie') ?? '', /HttpOnly/iu);
-  const settings = await apiRequest(app.baseUrl, '/settings', verified.data.token);
-  assert.equal(settings.response.status, 200);
 });
 
-test('o cardápio revisado é criado na ativação, com fotos privadas, cotas compartilhadas e recuperação de repetições', async (t) => {
+test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com cotas, expiração e isolamento por e-mail', async (t) => {
   await resetTenantE2EDatabase();
   const browserGrants = await prisma.$queryRaw`
     SELECT grant_row.privilege_type
     FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) grant_row
     LEFT JOIN pg_roles r ON r.oid = grant_row.grantee
-    WHERE c.oid = '"TrialSignupMenuAsset"'::regclass
+    WHERE c.oid IN ('"TrialSignupMenuAsset"'::regclass, '"RestaurantSignupRequest"'::regclass)
       AND (grant_row.grantee = 0 OR r.rolname IN ('anon', 'authenticated'))`;
   assert.deepEqual(browserGrants, []);
   await prisma.platformSettings.create({ data: { id: 1, allowRestaurantSignup: true, requireManualApproval: false } });
@@ -142,10 +138,10 @@ test('o cardápio revisado é criado na ativação, com fotos privadas, cotas co
   assert.equal(generated.mock.callCount(), 1);
   const product = { name: 'Risoto do chef', category: 'Pratos à la carte', description: 'Com funghi', price: 38.5, imageId: first.data.imageId };
   const payload = { email, menuToken: renewed, restaurantName: 'Cantina Teste', ownerName: 'Chef Teste', password: 'Risoto20!Caseiro',
-    whatsapp: '11999999999', category: 'RESTAURANTE', plan: 'BASICO', quotedMonthlyFee: 79.9, quotedTrialDays: 7,
+    whatsapp: '11999999999', category: 'RESTAURANTE', plan: 'BASICO', quotedMonthlyFee: 79.9,
     menuItems: [product, { ...product, name: 'Risoto da foto', imageId: preview.data.items[0].imageId }, { ...product, name: 'Sopa', imageId: null }] };
-  assert.equal((await post('activate', { ...payload, email: other, menuToken })).response.status, 401);
-  const foreign = await post('activate', { ...payload, email: other, menuToken: otherToken });
+  assert.equal((await post('requests', { ...payload, email: other, menuToken })).response.status, 401);
+  const foreign = await post('requests', { ...payload, email: other, menuToken: otherToken });
   assert.equal(foreign.response.status, 409);
   assert.equal(foreign.data.code, 'TRIAL_MENU_IMAGE_UNAVAILABLE');
   assert.equal(await prisma.restaurant.count(), 0);
@@ -153,20 +149,28 @@ test('o cardápio revisado é criado na ativação, com fotos privadas, cotas co
   const expired = randomUUID();
   await prisma.$executeRaw`INSERT INTO "TrialSignupMenuAsset" ("id","ownerKey","image","expiresAt")
     VALUES (${expired}::uuid, ${menuOwnerKey(email)}, ${image}, now() - interval '1 second')`;
-  assert.equal((await post('activate', { ...payload, menuItems: [{ ...product, imageId: expired }] })).response.status, 409);
+  assert.equal((await post('requests', { ...payload, menuItems: [{ ...product, imageId: expired }] })).response.status, 409);
   assert.equal(await cleanExpiredTrialMenuImages(), 1);
-  const responses = await Promise.all([post('activate', payload), post('activate', payload)]);
+  const responses = await Promise.all([post('requests', payload), post('requests', payload)]);
   assert.deepEqual(responses.map((r) => r.response.status).sort(), [200, 201], JSON.stringify(responses.map((r) => r.data.error)));
-  assert.deepEqual(responses[0].data, responses[1].data);
-  const restaurant = await prisma.restaurant.findUniqueOrThrow({ where: { email },
-    include: { products: { orderBy: { name: 'asc' } }, categories: true, users: true, subscription: true } });
-  assert.equal(restaurant.products.length, 3);
-  assert.deepEqual(restaurant.products.map((p) => [p.name, Number(p.price), p.image]), [
-    ['Risoto da foto', 38.5, image], ['Risoto do chef', 38.5, image], ['Sopa', 38.5, null],
-  ]);
-  assert.deepEqual(restaurant.categories.map((c) => c.name), ['Pratos à la carte']);
-  assert.equal(restaurant.users.length, 1);
-  assert.equal(restaurant.subscription?.status, 'TESTE');
-  assert.equal((await post('menu-image', input)).response.status, 409);
-  assert.deepEqual(await prisma.$queryRaw`SELECT id FROM "TrialSignupMenuAsset"`, []);
+  assert.equal(responses[0].data.requestId, responses[1].data.requestId);
+  const requestId = responses[0].data.requestId as string;
+  const request = await prisma.restaurantSignupRequest.findUniqueOrThrow({ where: { id: requestId } });
+  assert.equal(request.status, 'AWAITING_PAYMENT');
+  assert.deepEqual(request.menuItems, payload.menuItems);
+  assert.equal(await prisma.restaurant.count(), 0);
+  assert.equal(await prisma.user.count(), 0);
+  assert.equal(await prisma.subscription.count(), 0);
+  await prisma.trialSignupMenuAsset.updateMany({ where: { requestId }, data: { expiresAt: new Date(0) } });
+  assert.equal(await cleanExpiredTrialMenuImages(), 0);
+  const kept = await prisma.trialSignupMenuAsset.findMany({ where: { requestId } });
+  assert.deepEqual(kept.map((asset) => asset.id).sort(), [first.data.imageId, preview.data.items[0].imageId].sort());
+  assert.ok(kept.every((asset) => asset.image === image));
+  const anotherCode = await session(email);
+  const repeat = await post('requests', { ...payload, menuToken: anotherCode, plan: 'PREMIUM', quotedMonthlyFee: 150 });
+  assert.equal(repeat.response.status, 200);
+  assert.equal(repeat.data.requestId, requestId);
+  assert.equal(repeat.data.plan, 'BASICO');
+  assert.equal(repeat.data.monthlyFee, 79.9);
+  assert.equal((await post('menu-image', { ...input, menuToken: anotherCode })).response.status, 409);
 });

@@ -30,6 +30,7 @@ model User {
   restaurantId                  Int?
   updatedAt                     DateTime                     @updatedAt
   lastLoginAt                   DateTime?
+  adminWelcomeVideoSeenAt       DateTime?
   /// O índice único parcial `User_single_super_admin_idx` (migration SQL) limita a plataforma a um SUPER_ADMIN.
   role                          UserRole                     @default(CLIENTE)
   subRole                       FuncionarioSubRole?
@@ -2686,9 +2687,53 @@ model TrialSignupMenuAsset {
   fingerprint String?  @db.Char(64)
   image       String?
   expiresAt   DateTime @db.Timestamptz(3)
+  requestId   String?  @db.Uuid
+  request     RestaurantSignupRequest? @relation(fields: [requestId], references: [id], onDelete: Cascade)
 
   @@unique([ownerKey, fingerprint])
   @@index([expiresAt])
+  @@index([requestId])
+}
+
+enum RestaurantSignupStatus {
+  AWAITING_PAYMENT
+  PAID
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model RestaurantSignupRequest {
+  id              String @id @db.Uuid
+  email           String
+  restaurantName  String
+  ownerName       String
+  whatsapp        String
+  whatsappConsentAt DateTime?
+  category        String
+  plan            PlanType
+  monthlyFee      Decimal @db.Decimal(10, 2)
+  passwordHash    String?
+  menuItems       Json?
+  status          RestaurantSignupStatus @default(AWAITING_PAYMENT)
+  paymentReference String? @unique
+  checkoutUrl     String?
+  paidAt          DateTime?
+  refundStatus    String?
+  refundNextAttemptAt DateTime?
+  refundedAt      DateTime?
+  createdAt       DateTime @default(now())
+  decidedAt       DateTime?
+  decidedById     Int?
+  restaurantId    Int?
+  rejectionReason String?
+  assets          TrialSignupMenuAsset[]
+
+  // Partial unique index in SQL permits one open application per verified email.
+  @@index([email, createdAt])
+  @@index([restaurantId, status])
+  @@index([status, createdAt])
+  @@index([status, refundStatus, refundNextAttemptAt], map: "RestaurantSignupRequest_refund_retry_idx")
 }
 
 model RuntimeRateLimit {
