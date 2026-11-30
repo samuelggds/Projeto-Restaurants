@@ -4,13 +4,79 @@ import nodemailer from 'nodemailer';
 import bcrypt from 'bcrypt';
 import { randomUUID } from 'node:crypto';
 import { trialMenuMedia } from '../../modules/restaurants/services/trialMenuMedia.js';
-import { menuOwnerKey } from '../../modules/restaurants/services/trialSignupCredentials.js';
+import { issueMenuSession, menuOwnerKey } from '../../modules/restaurants/services/trialSignupCredentials.js';
+import authTokenService from '../../modules/auth/services/AuthTokenService.js';
 import { cleanExpiredTrialMenuImages } from '../../modules/restaurants/services/trialSignupMenuStore.js';
 import { apiRequest, prisma, resetTenantE2EDatabase, runtimePrisma, startTenantTestApplication } from './tenantE2EHarness.js';
 
 after(async () => {
   await prisma.$disconnect();
   await runtimePrisma.$disconnect();
+});
+
+test('duas contas inéditas leem suas fotos e abrem lojas mesmo com endereços semelhantes a cadastros existentes', async (t) => {
+  await resetTenantE2EDatabase();
+  const app = await startTenantTestApplication();
+  t.after(() => app.close());
+  const staff = await prisma.user.create({ data: { name: 'Superadmin', role: 'SUPER_ADMIN', email: 'operador@example.test', password: 'teste' } });
+  const admin = authTokenService.createAccessToken(staff);
+  await prisma.user.create({ data: { name: 'Cliente', role: 'CLIENTE', email: 'VilAxPizza@example.test', password: 'teste' } });
+  await prisma.restaurant.create({ data: { name: 'Loja anterior', slug: 'loja-anterior', email: 'MesaxDois@example.test' } });
+  await prisma.platformPlan.create({data: {code: 'BASICO', name: 'Entrada', description: 'Entrada', features: [], monthlyFee: 79.9, trialDays: 7}});
+  const image = 'data:image/webp;base64,UklGRg==';
+  const provider = t.mock.method(trialMenuMedia, 'extract', async () => [
+    { name: 'Pizza da casa', description: 'Com queijo', category: 'Pizzas', price: 35, image, confidence: 1, uncertainFields: [] },
+  ]);
+  const post = (path: string, json: Record<string, unknown>) => apiRequest(app.baseUrl, '/restaurant-trials/' + path, undefined, {method: 'POST', json});
+  const preview = (menuToken: string) => post('menu-preview', { menuToken, photoMode: 'menu', imageDataUrl: image });
+  for (const email of ['vilaxpizza@example.test', 'mesaxdois@example.test']) {
+    const token = issueMenuSession(email, randomUUID()).menuToken;
+    const existing = await preview(token);
+    assert.equal(existing.response.status, 409); assert.equal(existing.data.code, 'TRIAL_EMAIL_IN_USE');
+  }
+  assert.equal(provider.mock.callCount(), 0);
+  for (const email of ['vila_pizza@example.test', 'mesa_dois@example.test']) {
+    const menuToken = issueMenuSession(email, randomUUID()).menuToken;
+    const result = await preview(menuToken);
+    assert.equal(result.response.status, 200, `${email} deveria poder ler a foto: ${JSON.stringify(result.data)}`);
+    const menuItems = [{name: 'Pizza da casa', description: 'Com queijo', category: 'Pizzas', price: 35, imageId: result.data.items[0].imageId}];
+    const registered = await post('requests', { email, menuToken, menuItems, restaurantName: 'Loja nova', ownerName: 'Dona da loja',
+      password: 'PizzaDaCasa!234', whatsapp: '11999990000', category: 'PIZZARIA', plan: 'BASICO', quotedMonthlyFee: 79.9, quotedTrialDays: 7 });
+    assert.equal(registered.response.status, 201, JSON.stringify(registered.data));
+    const approved = await apiRequest(app.baseUrl, '/super-admin/signup-requests/' + registered.data.requestId, admin, { method: 'PATCH', json: {decision: 'APPROVED'} });
+    assert.equal(approved.response.status, 200, JSON.stringify(approved.data));
+    const store = await prisma.restaurant.findUniqueOrThrow({where: {email}});
+    assert.equal((await prisma.product.findFirstOrThrow({where: {restaurantId: store.id}})).image, image);
+    // Case-folding still recognizes the same literal address after approval.
+    await prisma.restaurant.update({where: {id: store.id}, data: {email: email.toUpperCase()}});
+    await prisma.user.update({where: {email}, data: {email: email.toUpperCase()}});
+    const existing = await preview(menuToken);
+    assert.equal(existing.response.status, 409); assert.equal(existing.data.code, 'TRIAL_EMAIL_IN_USE');
+    const status = () => post('status', {email, menuToken});
+    assert.ok((await status()).data.adminPath);
+    // A different owner address no longer authorizes delivery of the private portal link.
+    await prisma.restaurant.update({where: {id: store.id}, data: {email: email.replace(/[_%]/u, 'z')}});
+    const changed = await status();
+    assert.equal(changed.response.status, 200);
+    assert.equal(changed.data.adminPath, undefined);
+    assert.equal(changed.data.trialEndsAt, undefined);
+  }
+  assert.equal(provider.mock.callCount(), 2);
+  // The current public form rejects '%', but historic accounts and verified sessions
+  // are still compared literally in menu availability and administrative decisions.
+  const historical = 'mesa%dois@example.test';
+  const registrationId = randomUUID();
+  const historicalToken = issueMenuSession(historical, registrationId).menuToken;
+  assert.equal((await preview(historicalToken)).response.status, 200);
+  await prisma.restaurantSignupRequest.create({data: {id: registrationId, email: historical, category: 'PIZZARIA',
+    plan: 'BASICO', trialDays: 7, monthlyFee: 79.9, status: 'PENDING', restaurantName: 'Loja histórica',
+    ownerName: 'Dona da loja', whatsapp: '11999990000', passwordHash: await bcrypt.hash('PizzaDaCasa!234', 4)}});
+  assert.equal((await apiRequest(app.baseUrl, '/super-admin/signup-requests/' + registrationId, admin, {method: 'PATCH', json: {decision: 'APPROVED'}})).response.status, 200);
+  await prisma.user.update({where: {email: historical}, data: {email: historical.toUpperCase()}});
+  await prisma.restaurant.update({where: {email: historical}, data: {email: historical.toUpperCase()}});
+  const exists = await preview(historicalToken);
+  assert.equal(exists.response.status, 409); assert.equal(exists.data.code, 'TRIAL_EMAIL_IN_USE');
+  assert.equal(provider.mock.callCount(), 3);
 });
 
 test('o cadastro verificado solicita abertura gratuita, preserva o prazo ofertado e aguarda aprovação mesmo com autoativação desabilitada', async (t) => {
@@ -145,11 +211,12 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
   assert.equal(generated.mock.callCount(), 1);
 
   const ownerCounter = 'trialmenu:generate:' + menuOwnerKey(email);
-  await prisma.$executeRaw`UPDATE "RuntimeRateLimit" SET "totalHits" = 24 WHERE "key" = ${ownerCounter}`;
+  await prisma.$executeRaw`UPDATE "RuntimeRateLimit" SET "totalHits" = 99 WHERE "key" = ${ownerCounter}`;
+  assert.equal((await post('menu-image', { ...input, menuToken: renewed, name: 'Prato número cem' })).response.status, 200);
   assert.equal((await post('menu-image', { ...input, menuToken: renewed, name: 'Outro prato' })).response.status, 429);
   await prisma.$executeRaw`UPDATE "RuntimeRateLimit" SET "totalHits" = 120 WHERE "key" = 'trialmenu:generate:global'`;
   assert.equal((await post('menu-image', { ...input, menuToken: otherToken, name: 'Outro prato' })).response.status, 429);
-  assert.equal(generated.mock.callCount(), 1);
+  assert.equal(generated.mock.callCount(), 2);
   const product = { name: 'Risoto do chef', category: 'Pratos à la carte', description: 'Com funghi', price: 38.5, imageId: first.data.imageId };
   const payload = { email, menuToken: renewed, restaurantName: 'Cantina Teste', ownerName: 'Chef Teste', password: 'Risoto20!Caseiro',
     whatsapp: '11999999999', category: 'RESTAURANTE', plan: 'PREMIUM', quotedMonthlyFee: 149.9, quotedTrialDays: 15,

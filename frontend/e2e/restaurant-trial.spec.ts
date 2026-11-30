@@ -102,7 +102,7 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
   expect(requests).toEqual(['challenge', 'requests', 'challenge', 'status', 'status']);
 });
 
-test('dono prepara o cardápio no primeiro formulário e envia os produtos ao solicitar o teste grátis', async ({
+test('lê frente e verso, gera a foto que falta e envia o cardápio revisado ao solicitar o teste grátis', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -122,8 +122,6 @@ test('dono prepara o cardápio no primeiro formulário e envia os produtos ao so
   };
   const custom = {
     ...initial,
-    name: 'X-burguer da casa',
-    description: 'Pão, carne e queijo coalho.',
     price: 27.5,
     imageId: 'foto-gerada',
   };
@@ -135,6 +133,7 @@ test('dono prepara o cardápio no primeiro formulário e envia os produtos ao so
     imageId: 'foto-original',
     image,
   };
+  let frontPhoto: string | undefined;
   const requests: string[] = [];
   await page.route('**/*', async (route) => {
     const req = route.request();
@@ -159,7 +158,13 @@ test('dono prepara o cardápio no primeiro formulário e envia os produtos ao so
         photoMode: 'menu',
         imageDataUrl: expect.stringMatching(/^data:image\//),
       });
-      return json({ items: [initial, drinks] });
+      const pageImage: string = req.postDataJSON().imageDataUrl;
+      if (!frontPhoto) {
+        frontPhoto = pageImage;
+        return json({ items: [initial] });
+      }
+      expect(pageImage).not.toEqual(frontPhoto);
+      return json({ items: [drinks] });
     }
     if (endpoint.endsWith('/menu-image')) {
       expect(req.postDataJSON()).toMatchObject({
@@ -202,21 +207,23 @@ test('dono prepara o cardápio no primeiro formulário e envia os produtos ao so
   await page.getByLabel('WhatsApp com DDD').fill('85999990000');
   await page
     .getByLabel('Selecionar fotos')
-    .setInputFiles(path.resolve('public/marketing-vitrines/cardapios/burger.webp'));
+    .setInputFiles([
+      path.resolve('public/marketing-vitrines/cardapios/burger.webp'),
+      path.resolve('public/marketing-vitrines/cardapios/acai.webp'),
+    ]);
   expect(requests).toEqual([]);
   await page.getByRole('button', { name: 'Receber código por e-mail' }).click();
   await page.getByLabel('Código do e-mail').fill('123456');
   await page.getByRole('button', { name: 'Preparar meu cardápio' }).click();
   const first = page.getByRole('group', { name: 'Produto 1', exact: true });
-  await first.getByRole('textbox', { name: 'Nome do produto' }).fill(custom.name);
-  await first.getByRole('textbox', { name: 'Descrição do produto' }).fill(custom.description);
-  await first.getByRole('spinbutton', { name: 'Preço em reais' }).fill('27.50');
-  await first.getByRole('button', { name: 'Gerar foto com IA' }).click();
   await expect(first.getByText('Foto ilustrativa gerada por IA')).toBeVisible();
+  await expect(first.getByRole('textbox', { name: 'Descrição do produto' })).toHaveValue(initial.description);
+  await expect(page.getByRole('group', { name: 'Produto 2', exact: true }).getByRole('img')).toBeVisible();
+  await first.getByRole('spinbutton', { name: 'Preço em reais' }).fill('27.50');
   await page.getByLabel('Crie sua senha').fill('Teste-Somente123!');
   await page.getByLabel(/Concordo com as condições do teste/).check();
   await page.getByRole('button', { name: 'Solicitar teste grátis' }).click();
   await expect(page.getByRole('heading', { name: 'Solicitação recebida' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Solicitar abertura do sistema' })).toHaveCount(0);
-  expect(requests).toEqual(['challenge', 'menu-session', 'menu-preview', 'menu-image', 'requests']);
+  expect(requests).toEqual(['challenge', 'menu-session', 'menu-preview', 'menu-preview', 'menu-image', 'requests']);
 });

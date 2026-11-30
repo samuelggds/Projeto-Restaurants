@@ -5,6 +5,7 @@ import { trialMenuMedia } from './trialMenuMedia.js';
 import { menuOwnerKey, menuTokenSchema, TrialSignupError, verifyMenuSession } from './trialSignupCredentials.js';
 import { reserveTrialMenuOperation, menuProductFields, trialMenuStore } from './trialSignupMenuStore.js';
 import type { Prisma } from '@prisma/client';
+import { signupEmailInUse } from './signupEmailInUse.js';
 
 export const trialPreviewSchema = z.strictObject({
   menuToken: menuTokenSchema,
@@ -18,11 +19,9 @@ export const trialGenerateSchema = z.strictObject({
 });
 
 export async function ensureDraftOwnerAvailable(email: string, db: Prisma.TransactionClient = prisma) {
-  const [restaurant, user] = await Promise.all([
-    db.restaurant.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true } }),
-    db.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true } }),
-  ]);
-  if (restaurant || user) throw new TrialSignupError(409, 'Este e-mail já está cadastrado. Acesse sua conta.');
+  if (await signupEmailInUse(db, email)) {
+    throw new TrialSignupError(409, 'O e-mail confirmado já está em uso na GastroNexa, inclusive em cadastros de clientes ou da equipe. Use outro e-mail para cadastrar o restaurante.', 'TRIAL_EMAIL_IN_USE');
+  }
 }
 
 async function availableOwnerKey(token: string) {

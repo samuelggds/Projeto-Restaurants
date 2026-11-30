@@ -158,7 +158,8 @@ class MenuImportDraftService {
     const request = menuPhotoRequest(photo.url, mode.data);
     const { model } = request;
     const completion = await paidChatCompletion(client(), actor, MENU_PHOTO_PREVIEW_FEATURE, request);
-    const items = await parseMenuPhotoResult(completion.choices[0]?.message?.content, mode.data, photo);
+    const choice = completion.choices[0];
+    const items = await parseMenuPhotoResult(choice?.message?.content, mode.data, photo, choice?.finish_reason);
     const restaurantId = Number(actor.restaurantId);
 
     const draft = await withTenantDbContext(restaurantId, async (db) => {

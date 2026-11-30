@@ -53,6 +53,8 @@ Depois do bootstrap confirmado, remova a senha inicial do ambiente e os containe
 
 O Caddy usa [deploy/Caddyfile](./deploy/Caddyfile), obtém certificados para os dois domínios e encaminha WebSocket para o backend. No modo distribuído (`DISTRIBUTED_STATE=postgres`), o Socket.IO aceita somente WebSocket; long polling continua disponível apenas no modo de uma instância em memória. O rastreamento do motoqueiro exige HTTPS em aparelhos reais.
 
+A leitura de fotos no cadastro usa `OPENAI_SIGNUP_VISION_MODEL`, depois `OPENAI_VISION_MODEL` e, na ausência dos dois, `gpt-6.2-astra`. A geração usa `OPENAI_SIGNUP_IMAGE_MODEL`, com padrão `gpt-image-2.6-sunburst`. A chave `OPENAI_API_KEY` precisa ter acesso aos modelos escolhidos. Para substituir o modelo de visão, use um modelo com entrada de imagem, suporte a JSON em Chat Completions e custo registrado no backend.
+
 Se optar por Nginx em vez de Caddy, preserve uma rota dedicada para Socket.IO:
 
 ```nginx
@@ -76,6 +78,15 @@ server {
         proxy_read_timeout 75s;
         proxy_send_timeout 75s;
         proxy_buffering off;
+    }
+
+    location ~ ^/restaurant-trials/(menu-preview|menu-image)/?$ {
+        client_max_body_size 2504k;
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 210s;
     }
 
     location / {

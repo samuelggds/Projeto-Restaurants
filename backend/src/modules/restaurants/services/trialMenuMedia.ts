@@ -3,7 +3,7 @@ import sharp from 'sharp';
 import { z } from 'zod';
 import { textRequestBudget } from '../../aiSupport/services/budgetedOpenAi.js';
 import { detectBrandedImportedProduct } from '../../menuImport/services/GenerateImportedProductImageService.js';
-import { menuPhotoRequest, parseMenuPhotoResult, readMenuPhoto, type PhotoMode } from '../../menuImport/services/menuPhotoExtraction.js';
+import { INCOMPLETE_MENU_PHOTO, menuPhotoRequest, parseMenuPhotoResult, readMenuPhoto, type PhotoMode } from '../../menuImport/services/menuPhotoExtraction.js';
 
 export class TrialMenuMediaError extends Error {
   constructor(readonly status: number, message: string) {
@@ -37,17 +37,20 @@ export const trialMenuMedia = {
     const photo = await readMenuPhoto(image).catch(() => {
       throw new TrialMenuMediaError(422, 'Envie uma foto JPEG, PNG ou WebP válida de até 1,8 MB.');
     });
-    const request = { ...menuPhotoRequest(photo.url, mode), max_completion_tokens: 4096 };
-    const provider = client(75_000);
+    const model = process.env.OPENAI_SIGNUP_VISION_MODEL?.trim() || process.env.OPENAI_VISION_MODEL?.trim() || 'gpt-6.2-astra';
+    const request = { ...menuPhotoRequest(photo.url, mode, model), max_completion_tokens: mode === 'menu' ? 16_384 : 4096 };
+    const provider = client(160_000);
     try {
-      textRequestBudget(request);
+      textRequestBudget(request, 16_384);
     } catch {
       throw new TrialMenuMediaError(503, 'A leitura de cardápios está indisponível. Você pode cadastrar os produtos manualmente.');
     }
     const result = await provider.chat.completions.create(request).catch((error) => { throw providerFailure(error); });
     try {
-      return await parseMenuPhotoResult(result.choices[0]?.message?.content, mode, photo);
-    } catch {
+      const choice = result.choices[0];
+      return await parseMenuPhotoResult(choice?.message?.content, mode, photo, choice?.finish_reason, true);
+    } catch (error) {
+      if (error instanceof Error && error.message === INCOMPLETE_MENU_PHOTO) throw new TrialMenuMediaError(422, INCOMPLETE_MENU_PHOTO);
       throw new TrialMenuMediaError(422, 'A IA não conseguiu ler os produtos. Confira o tipo de foto e tente uma imagem mais nítida.');
     }
   },
@@ -62,7 +65,7 @@ export const trialMenuMedia = {
 
     const provider = client(165_000);
     const result = await provider.images.generate({
-      model: 'gpt-image-2.6-sunburst',
+      model: process.env.OPENAI_SIGNUP_IMAGE_MODEL?.trim() || 'gpt-image-2.6-sunburst',
       quality: 'high',
       size: '1024x1024',
       n: 1,

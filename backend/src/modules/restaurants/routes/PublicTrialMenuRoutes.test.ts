@@ -13,14 +13,9 @@ test('a API de cadastro exige o código para IA, separa tokens e impede campos d
   process.env.JWT_SECRET = 'verified-trial-menu-route-tests-only';
   t.after(() => { if (previousSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previousSecret; });
   let exists = false;
-  for (const [model, method, replacement] of [
-    [prisma.user, 'findFirst', async () => exists ? { id: 1 } : null],
-    [prisma.restaurant, 'findFirst', async () => null],
-  ] as const) {
-    const original = Reflect.get(model, method);
-    Reflect.set(model, method, replacement);
-    t.after(() => { Reflect.set(model, method, original); });
-  }
+  const originalQuery = prisma.$queryRaw;
+  Reflect.set(prisma, '$queryRaw', async () => [{ used: exists }]);
+  t.after(() => { Reflect.set(prisma, '$queryRaw', originalQuery); });
   const provider = t.mock.method(trialMenuMedia, 'generate', async () => { throw new Error('IA não deveria ser acionada'); });
   const app = express();
   app.use(express.json());
@@ -52,6 +47,10 @@ test('a API de cadastro exige o código para IA, separa tokens e impede campos d
   assert.equal((await post('activate', { ...basePayload, menuItems: [{ ...item, price: 0.001 }] })).status, 400);
   assert.equal((await post('activate', { ...basePayload, email: 'outro@example.test' })).status, 401);
   exists = true;
+  const taken = await post('menu-session', { email, challenge, code });
+  assert.equal(taken.status, 409);
+  assert.equal((await taken.json()).code, 'TRIAL_EMAIL_IN_USE');
+  assert.equal((await post('menu-session', { email, challenge, code: String((Number(code) + 1) % 1_000_000).padStart(6, '0') })).status, 400);
   assert.equal((await post('menu-preview', { menuToken, imageDataUrl: 'x' })).status, 409);
   const unrelated = issueMenuSession('outra@example.test', '10000000-0000-4000-8000-000000000001');
   assert.equal((await post('activate', { ...basePayload, menuToken: unrelated.menuToken, menuItems: [item] })).status, 401);

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  createMenuReadingImage,
   createPersistentImageDataUrl,
   isPersistentImageSource,
   optimizePersistentImageDataUrl,
@@ -100,6 +101,32 @@ describe('persistent image validation', () => {
     await expect(optimizePersistentImageDataUrl('https://cdn.test/imagem.png')).rejects.toThrow(
       /formato persistível/i,
     );
+  });
+
+  it('preserva detalhes de páginas de cardápio maiores que uma imagem comum do painel', async () => {
+    vi.stubGlobal('Image', class {
+      naturalWidth = 2000;
+      naturalHeight = 3000;
+      onload: (() => void) | null = null;
+
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    });
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage,
+    } as unknown as CanvasRenderingContext2D);
+    const page = new Blob([new Uint8Array(600_000)], { type: 'image/webp' });
+    const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob')
+      .mockImplementation(callback => callback(page));
+    const source = new File(['frente'], 'frente.jpg', { type: 'image/jpeg' });
+    const result = await createMenuReadingImage(source);
+    expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 1200, 1800);
+    expect(encode).toHaveBeenCalledOnce();
+    expect(result.length).toBeGreaterThan(PERSISTENT_IMAGE_MAX_DATA_URL_LENGTH);
+    expect(result.length).toBeLessThanOrEqual(2_400_000);
+    await expect(createPersistentImageDataUrl(source)).rejects.toThrow(/grande/);
   });
 
 });

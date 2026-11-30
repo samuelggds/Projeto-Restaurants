@@ -24,7 +24,7 @@ import OpeningStatus from './OpeningStatus';
 import { RESTAURANT_TRIAL_PATH } from '../marketingPaths';
 import { trialDuration } from '../trialDuration';
 import { SignupMenuFields } from './SignupMenuFields';
-import { useSignupMenu } from './useSignupMenu';
+import { MAX_SIGNUP_PRODUCTS, useSignupMenu } from './useSignupMenu';
 import './RestaurantTrialSignup.css';
 
 const storefronts: Partial<Record<RestaurantCategory, DemoSlug>> = {
@@ -61,6 +61,7 @@ export default function RestaurantTrialSignup() {
   const [notice, setNotice] = useState('');
   const plan = plans?.find((item) => item.code === requestedPlan) || plans?.[0];
   const prepareMenu = !menu.session && (menu.files.length > 0 || menu.items.length > 0);
+  const hasPendingPhotos = menu.files.some((file) => !file.processed);
   const selectedDemoSlug = category && storefronts[category];
   const photo = selectedDemoSlug
     ? demoStores[selectedDemoSlug].cover
@@ -193,11 +194,12 @@ export default function RestaurantTrialSignup() {
         menu.readFiles(session);
         return;
       }
-      if (menu.session && menu.files.some((file) => !file.processed)) {
-        setError('Leia ou remova as fotos pendentes antes de continuar.');
+      const skipPending = fields.has(menu.items.length ? 'useReviewedItems' : 'useTemplate');
+      if (menu.session && hasPendingPhotos && !skipPending) {
+        setError('Leia ou remova as fotos pendentes ou confirme que deseja continuar sem elas.');
         return;
       }
-      if (menu.items.length > 100) {
+      if (menu.items.length > MAX_SIGNUP_PRODUCTS || menu.selection) {
         setError(
           'Você pode cadastrar até 100 produtos. Retire os itens que deseja cadastrar depois.',
         );
@@ -331,7 +333,7 @@ export default function RestaurantTrialSignup() {
               <p>
                 {menu.session ? (
                   <>
-                    E-mail confirmado. Finalize o cardápio de{' '}
+                    Confirmamos o e-mail <strong>{details.email}</strong>. Finalize o cardápio de{' '}
                     <strong>{details.restaurantName}</strong> e solicite seu teste grátis.
                   </>
                 ) : (
@@ -364,7 +366,18 @@ export default function RestaurantTrialSignup() {
                       {menu.session && !menu.items.length && !menu.job && (
                         <label className="gx-trial__agree">
                           <input name="useTemplate" type="checkbox" required />
-                          <span>Começar com o cardápio modelo do meu tipo de restaurante.</span>
+                          <span>
+                            Usar o cardápio modelo do meu tipo de restaurante e deixar as fotos de
+                            lado. Poderei cadastrar meus produtos no painel.
+                          </span>
+                        </label>
+                      )}
+                      {menu.session && menu.items.length > 0 && hasPendingPhotos && !menu.job && (
+                        <label className="gx-trial__agree">
+                          <input name="useReviewedItems" type="checkbox" required />
+                          <span>
+                            Continuar com os produtos revisados e deixar as fotos pendentes de lado.
+                          </span>
                         </label>
                       )}
                       <label>
@@ -394,7 +407,7 @@ export default function RestaurantTrialSignup() {
                         </span>
                       </div>
                       <label className="gx-trial__agree">
-                        <input type="checkbox" required />{' '}
+                        <input name="acceptTerms" type="checkbox" required />{' '}
                         <span>
                           Concordo com as condições do teste e os{' '}
                           <a href="/termos" target="_blank" rel="noopener noreferrer">
@@ -415,7 +428,7 @@ export default function RestaurantTrialSignup() {
                 <button
                   type="submit"
                   className="gx-trial__primary"
-                  disabled={busy || Boolean(menu.job)}
+                  disabled={busy || Boolean(menu.job) || Boolean(menu.session && menu.selection)}
                 >
                   {busy
                     ? 'Aguarde…'
@@ -431,8 +444,9 @@ export default function RestaurantTrialSignup() {
                   )}
                   <button
                     type="button"
-                    disabled={busy || Boolean(menu.job)}
+                    disabled={busy}
                     onClick={() => {
+                      menu.stop();
                       setError('');
                       setNotice('');
                       setEditing(true);
