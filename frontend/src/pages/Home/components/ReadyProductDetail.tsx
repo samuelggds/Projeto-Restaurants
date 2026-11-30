@@ -69,7 +69,8 @@ export function ReadyProductDetail({
 }: ReadyProductDetailProps) {
   const [quantity, setQuantity] = useState(1);
   const [observation, setObservation] = useState('');
-  const backButtonRef = useRef<HTMLButtonElement>(null);
+  const desktopBackButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileBackButtonRef = useRef<HTMLButtonElement>(null);
   const formattedPreparationTime = formatPreparationTime(preparationTime);
   const composition = useMemo(() => productComposition(product), [product]);
   const total = Number(product.price || 0) * quantity;
@@ -80,18 +81,26 @@ export function ReadyProductDetail({
     document.body.style.overflow = 'hidden';
     document.documentElement.style.overflow = 'hidden';
 
-    const frame = window.requestAnimationFrame(() => backButtonRef.current?.focus());
+    const frame = window.requestAnimationFrame(() => {
+      const backButton = window.matchMedia?.('(max-width: 759px)')?.matches
+        ? mobileBackButtonRef.current
+        : desktopBackButtonRef.current;
+      backButton?.focus({ preventScroll: true });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.body.style.overflow = previousBodyOverflow;
+      document.documentElement.style.overflow = previousHtmlOverflow;
+    };
+  }, []);
+
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onBack();
     };
     window.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = previousBodyOverflow;
-      document.documentElement.style.overflow = previousHtmlOverflow;
-    };
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onBack]);
 
   const confirm = (sourceElement: HTMLElement | null) => {
@@ -120,7 +129,7 @@ export function ReadyProductDetail({
           </small>
         </div>
         <div className="actions">
-          <button ref={backButtonRef} type="button" className="back" onClick={onBack}>
+          <button ref={desktopBackButtonRef} type="button" className="back" onClick={onBack}>
             <ArrowLeft aria-hidden="true" /> Voltar ao cardápio
           </button>
           <button
@@ -148,7 +157,7 @@ export function ReadyProductDetail({
           )}
 
           <S.MobileActions>
-            <button ref={backButtonRef} type="button" className="back" onClick={onBack}>
+            <button ref={mobileBackButtonRef} type="button" className="back" onClick={onBack}>
               <ArrowLeft aria-hidden="true" />
               <span>Cardápio</span>
             </button>
@@ -252,7 +261,7 @@ export function ReadyProductDetail({
             />
           </S.Observation>
 
-          <S.BottomAction>
+          <S.BottomAction data-ready-product-actions>
             <S.Quantity>
               <QuantityStepper
                 value={quantity}
