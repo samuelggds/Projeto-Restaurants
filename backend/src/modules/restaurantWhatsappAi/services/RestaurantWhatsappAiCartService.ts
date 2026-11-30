@@ -1,5 +1,7 @@
 import { OrderType } from '@prisma/client';
 import { restaurantWhatsappAiCheckoutEnabled } from '../domain/restaurantWhatsappAiCheckoutPolicy.js';
+import { restaurantWhatsappAiDeliveryEnabled, DELIVERY_QUOTE_TTL_MS, MAX_DELIVERY_QUOTE_ATTEMPTS, newDeliveryCode, sealDeliveryAddress, openDeliveryAddress, type DeliveryAddress } from '../domain/restaurantWhatsappAiDeliveryPolicy.js';
+import { getConfiguredDeliveryRoutingProviderId } from '../../orders/services/GetDeliveryRoutingProvider.js';
 import type { TenantDbClient } from '../../../database/tenantDbContext.js';
 import orderPricingService from '../../orders/services/OrderPricingService.js';
 import { isRestaurantOpenForOrders } from '../../orders/utils/restaurantAvailability.js';
@@ -178,7 +180,7 @@ export function pickupCartPricingFingerprint(lines:CartLine[],result:Pricing):Ca
     prices:result.orderItems.map(item=>[item.price,item.quantity,item.configurationSnapshot,item.customizations])})};
 }
 
-async function quoteCart(db:TenantDbClient,restaurantId:number,lines:CartLine[]) {
+async function quoteCart(db:TenantDbClient,restaurantId:number,lines:CartLine[],deliveryDistanceMeters?:number) {
   if(!lines.length||!validateCartLines(lines))return null;
   const configs:Config[]=[];
   for(const line of lines) {
@@ -193,7 +195,8 @@ async function quoteCart(db:TenantDbClient,restaurantId:number,lines:CartLine[])
   try {
     const items=lines.map(({productId,quantity,configurationVersion,ingredientIds,optionIds,optionQuantities,removedCompositionItemIds,portions,comboSelections})=>
       ({productId,quantity,configurationVersion,ingredientIds,optionIds,optionQuantities,removedCompositionItemIds,portions,comboSelections}));
-    const result=await orderPricingService.quote({restaurantId,type:OrderType.RETIRADA,items,db});
+    const result=await orderPricingService.quote({restaurantId,type:deliveryDistanceMeters===undefined?OrderType.RETIRADA:OrderType.DELIVERY,items,deliveryDistanceMeters,db});
+    if(deliveryDistanceMeters!==undefined&&(result.deliveryFeeFallbackApplied||result.deliveryDistanceMeters!==deliveryDistanceMeters))return null;
     const totalCents=cents(result.total);
     if(!integer(totalCents))return null;
     // Check price/configuration snapshots after pricing to reject changes
@@ -240,17 +243,17 @@ async function quoteCart(db:TenantDbClient,restaurantId:number,lines:CartLine[])
         (extras.length?' ('+[...new Set(extras)].join(', ')+')':''));
     }
     const quote=pickupCartPricingFingerprint(lines,result);
-    return {quote,descriptions};
+    return {quote,descriptions,feeCents:cents(result.deliveryFeeAmount)};
   } catch {return null;}
 }
 
-async function loadCart(db:TenantDbClient,identity:Identity) {
+async function loadCart(db:TenantDbClient,identity:Identity,allowCurrentEvent=false) {
   const [row]=await db.$queryRaw<Array<{state:unknown;expired:boolean;lastEventKey:string}>>`
     SELECT "state",("expiresAt"<=CURRENT_TIMESTAMP) AS "expired","lastEventKey"
     FROM "RestaurantWhatsappAiCart"
     WHERE "restaurantId"=${identity.restaurantId} AND "conversationKey"=${identity.conversationKey} FOR UPDATE
   `;
-  if(row?.lastEventKey===identity.eventKey)return null;
+  if(row?.lastEventKey===identity.eventKey&&!allowCurrentEvent)return null;
   if(!row||row.expired)return emptyCartState();
   return parseCartState(row.state);
 }
@@ -276,10 +279,13 @@ function summarize(state:CartState,description:string[],prefix='Carrinho para re
     ...(state.confirmed&&restaurantWhatsappAiCheckoutEnabled()?[
       'Para criar o pedido de retirada e pagar em dinheiro no local: finalizar '+state.token+' dinheiro SEU NOME',
     ]:[]),
+    ...(state.confirmed&&restaurantWhatsappAiDeliveryEnabled()?[
+      'Para cotar delivery: entrega '+state.token+' | rua | número | bairro | cidade | UF | CEP | complemento (opcional). O endereço será usado no serviço de mapas e na entrega.',
+    ]:[]),
     'Nenhum pedido foi criado ou pagamento realizado.'].join('\n');
 }
 function updatedCart(state:CartState,lines:CartLine[],quote:CartQuote|null):CartState {
-  return {...state,lines,quote,token:newCartToken('c'),confirmed:false,proposal:null,configuration:null};
+  return {...state,lines,quote,token:newCartToken('c'),confirmed:false,proposal:null,configuration:null,delivery:null,deliveryAttempts:0};
 }
 type Operation=CartCommand|{kind:'PROPOSE';lines:CartLine[]};
 
@@ -383,7 +389,7 @@ async function runCart(db:TenantDbClient,restaurantId:number,state:CartState,com
       const next=updatedCart(state,state.lines,priced.quote);
       return {state:next,body:summarize(next,priced.descriptions,'A cotação mudou. Revise antes de confirmar:')};
     }
-    const next={...state,confirmed:true,proposal:null,configuration:null,token:newCartToken('c')};
+    const next={...state,confirmed:true,proposal:null,configuration:null,token:newCartToken('c'),delivery:null,deliveryAttempts:0};
     return {state:next,body:summarize(next,priced.descriptions,'Cotação confirmada. Você ainda pode alterar o carrinho:')};
   }
   if(command.line>state.lines.length)return unchanged(CART_STALE);
@@ -462,6 +468,92 @@ export async function validateAndConsumeConfirmedPickupCart(
   const actual=pickupCartPricingFingerprint(state.lines,pricing);
   if(!current||current.quote.fingerprint!==state.quote.fingerprint||
       actual.fingerprint!==state.quote.fingerprint||actual.totalCents!==state.quote.totalCents)return false;
+  await clearRestaurantWhatsappAiCart(db,identity);
+  return true;
+}
+
+/** First delivery pilot: only a configured distance/range policy. No fallback
+ * fee and no assumption that a flat fee implies an unlimited delivery area. */
+export async function readWhatsappDeliveryScope(db:TenantDbClient,restaurantId:number) {
+  if(!restaurantWhatsappAiDeliveryEnabled()||!await available(db,restaurantId))return null;
+  const settings=await db.restaurantSettings.findUnique({where:{restaurantId},select:{acceptsDelivery:true,deliveryFeeMode:true}});
+  if(!settings?.acceptsDelivery||settings.deliveryFeeMode!=='DISTANCE')return null;
+  const restaurant=await db.restaurant.findUnique({where:{id:restaurantId},select:{
+    address:true,addressNumber:true,addressDistrict:true,city:true,state:true,
+  }});
+  if(!restaurant)return null;
+  const origin={address:restaurant.address,number:restaurant.addressNumber,district:restaurant.addressDistrict,city:restaurant.city,state:restaurant.state};
+  if(Object.values(origin).some(v=>!String(v||'').trim()))return null;
+  const ranges=await db.deliveryFeeRange.count({where:{restaurantId,active:true}});
+  if(!ranges)return null;
+  const fingerprint=cartFingerprint([origin,getConfiguredDeliveryRoutingProviderId(),'DISTANCE']);
+  return {origin,fingerprint};
+}
+
+export async function beginWhatsappDeliveryQuote(db:TenantDbClient,identity:Identity,token:string) {
+  const state=await readConfirmedPickupCart(db,identity,token);
+  if(!state||!state.quote||(state.deliveryAttempts||0)>=MAX_DELIVERY_QUOTE_ATTEMPTS)return null;
+  const scope=await readWhatsappDeliveryScope(db,identity.restaurantId);
+  if(!scope)return null;
+  const current=await quoteCart(db,identity.restaurantId,state.lines);
+  if(!current||current.quote.fingerprint!==state.quote.fingerprint)return null;
+  // Charge one attempt before contacting maps; invalidate the previous draft.
+  await saveCart(db,identity,{...state,delivery:null,deliveryAttempts:(state.deliveryAttempts||0)+1});
+  return {scope,cartFingerprint:state.quote.fingerprint};
+}
+
+export async function finishWhatsappDeliveryQuote(db:TenantDbClient,identity:Identity,token:string,
+  expected:{scope:{fingerprint:string};cartFingerprint:string},address:DeliveryAddress,distanceMeters:number) {
+  if(!Number.isSafeInteger(distanceMeters)||distanceMeters<=0||distanceMeters>9999990)return null;
+  const state=await loadCart(db,identity,true);
+  if(!state||!state.confirmed||state.proposal||state.token!==token||
+      state.quote?.fingerprint!==expected.cartFingerprint||state.delivery)return null;
+  const scope=await readWhatsappDeliveryScope(db,identity.restaurantId);
+  if(!scope||scope.fingerprint!==expected.scope.fingerprint)return null;
+  const pickup=await quoteCart(db,identity.restaurantId,state.lines);
+  const delivery=await quoteCart(db,identity.restaurantId,state.lines,distanceMeters);
+  if(!pickup||pickup.quote.fingerprint!==state.quote.fingerprint||!delivery||
+      !integer(delivery.feeCents)||delivery.quote.totalCents<=0)return null;
+  const code=newDeliveryCode();
+  const ciphertext=sealDeliveryAddress(address,identity.restaurantId,identity.conversationKey,token,code);
+  if(!ciphertext)return null;
+  const draft={code,cartToken:token,cartFingerprint:state.quote.fingerprint,scopeFingerprint:scope.fingerprint,
+    ciphertext,distanceMeters,feeCents:delivery.feeCents,totalCents:delivery.quote.totalCents,
+    fingerprint:delivery.quote.fingerprint,expiresAtMs:Date.now()+DELIVERY_QUOTE_TTL_MS};
+  await saveCart(db,identity,{...state,delivery:draft});
+  return ['Cotação de entrega para o endereço informado:',...delivery.descriptions,
+    'Frete: '+money(draft.feeCents),'Total com frete: '+money(draft.totalCents),
+    'Válida por 5 minutos. Para criar o pedido e pagar em dinheiro na entrega:',
+    'finalizar entrega '+token+' '+code+' dinheiro SEU NOME',
+    'Nenhum pedido foi criado ou pagamento realizado.'].join('\n');
+}
+
+export async function readConfirmedWhatsappDelivery(db:TenantDbClient,identity:Identity,token:string,code:string) {
+  const state=await readConfirmedPickupCart(db,identity,token);
+  const draft=state?.delivery;
+  if(!state||!draft||draft.cartToken!==token||draft.code!==code||
+      draft.cartFingerprint!==state.quote?.fingerprint||draft.expiresAtMs<=Date.now())return null;
+  const scope=await readWhatsappDeliveryScope(db,identity.restaurantId);
+  if(!scope||scope.fingerprint!==draft.scopeFingerprint)return null;
+  const address=openDeliveryAddress(draft,identity.restaurantId,identity.conversationKey);
+  return address?{state,draft,address}:null;
+}
+
+export async function validateAndConsumeWhatsappDelivery(db:TenantDbClient,identity:Identity,
+  expected:NonNullable<Awaited<ReturnType<typeof readConfirmedWhatsappDelivery>>>,pricing:Pricing) {
+  const current=await readConfirmedWhatsappDelivery(db,identity,expected.state.token,expected.draft.code);
+  if(!current||cartFingerprint(current.draft)!==cartFingerprint(expected.draft)||
+      cartFingerprint(current.address)!==cartFingerprint(expected.address)||
+      cartFingerprint(current.state.lines)!==cartFingerprint(expected.state.lines)||
+      pricing.deliveryFeeFallbackApplied||pricing.deliveryDistanceMeters!==current.draft.distanceMeters)return false;
+  const pickup=await quoteCart(db,identity.restaurantId,current.state.lines);
+  const delivery=await quoteCart(db,identity.restaurantId,current.state.lines,current.draft.distanceMeters);
+  const actual=pickupCartPricingFingerprint(current.state.lines,pricing);
+  if(!pickup||pickup.quote.fingerprint!==current.draft.cartFingerprint||
+      !delivery||delivery.quote.fingerprint!==current.draft.fingerprint||
+      actual.fingerprint!==current.draft.fingerprint||
+      actual.totalCents!==current.draft.totalCents||
+      cents(pricing.deliveryFeeAmount)!==current.draft.feeCents)return false;
   await clearRestaurantWhatsappAiCart(db,identity);
   return true;
 }

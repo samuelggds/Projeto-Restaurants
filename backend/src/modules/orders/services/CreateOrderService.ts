@@ -262,11 +262,12 @@ class CreateOrderService {
     complement,
   }: CreateOrderPayload, confirmedWhatsappPickupGuard?: ConfirmedWhatsappPickupGuard) {
     if (confirmedWhatsappPickupGuard && (
-      !creationRequest || type !== OrderType.RETIRADA || userId || paymentMethod ||
-      payOnDelivery === true || payOnDeliveryMethod !== PaymentMethod.DINHEIRO ||
+      !creationRequest || userId || paymentMethod ||
+      !(type === OrderType.RETIRADA && payOnDelivery !== true || type === OrderType.DELIVERY && payOnDelivery === true) ||
+      payOnDeliveryMethod !== PaymentMethod.DINHEIRO ||
       paid === true || pixPaymentId || paymentProof || paymentProofImage ||
       couponRedemptionId || couponCode || deferRealtimeUntilPaid || nfcChallengeId
-    )) throw new OrderRequestError('Checkout interno de retirada inválido.');
+    )) throw new OrderRequestError('Checkout interno do WhatsApp inválido.');
     const resolvedRestaurantId = resolveOrderRestaurantId({
       requestedRestaurantId: restaurantId,
       contextRestaurantId: userRestaurantId,

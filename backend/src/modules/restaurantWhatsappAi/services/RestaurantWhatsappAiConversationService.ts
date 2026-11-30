@@ -1,4 +1,8 @@
 import { createHash } from 'node:crypto';
+import { getDeliveryRoutingProvider } from '../../orders/services/GetDeliveryRoutingProvider.js';
+import { cartFingerprint } from '../domain/restaurantWhatsappAiCartPolicy.js';
+import { parseDeliveryQuoteCommand, parseDeliveryFinalizeCommand, restaurantWhatsappAiDeliveryEnabled, DELIVERY_DISABLED, DELIVERY_HELP, DELIVERY_FINALIZE_HELP, DELIVERY_UNAVAILABLE } from '../domain/restaurantWhatsappAiDeliveryPolicy.js';
+import { beginWhatsappDeliveryQuote, finishWhatsappDeliveryQuote, readConfirmedWhatsappDelivery, validateAndConsumeWhatsappDelivery } from './RestaurantWhatsappAiCartService.js';
 import { OrderType, PaymentMethod } from '@prisma/client';
 import createOrderService from '../../orders/services/CreateOrderService.js';
 import { OrderRequestError } from '../../orders/domain/OrderRequestError.js';
@@ -145,6 +149,70 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
     kind: inbound.kind,
     // Functions keep ephemeral text and tenant credentials out of serializable state.
     readText: () => inbound.text,
+    async quoteDelivery() {
+      if (!restaurantWhatsappAiDeliveryEnabled()) return DELIVERY_DISABLED;
+      if (inbound.kind !== 'TEXT' || result.phase === 'HUMAN_HANDOFF') return DELIVERY_HELP;
+      const command=parseDeliveryQuoteCommand(inbound.text);
+      if(!command)return DELIVERY_HELP;
+      try {
+        const prepared=await withActiveClaim(async (db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF')return null;
+          return beginWhatsappDeliveryQuote(db,identity,command.token);
+        });
+        if(!prepared)return DELIVERY_UNAVAILABLE;
+        // Route calculation is outside any DB transaction. No name, phone,
+        // complement, credentials or raw chat are sent to the maps adapter.
+        const {address,number,district,city,state}=command.address;
+        const distance=await getDeliveryRoutingProvider().calculateDistanceMeters({
+          origin:prepared.scope.origin,destination:{address,number,district,city,state},
+        });
+        if(distance===null||!Number.isSafeInteger(distance)||distance<=0)return DELIVERY_UNAVAILABLE;
+        const reply=await withActiveClaim(async(db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF')return null;
+          return finishWhatsappDeliveryQuote(db,identity,command.token,prepared,command.address,distance);
+        });
+        return reply||DELIVERY_UNAVAILABLE;
+      }catch{return DELIVERY_UNAVAILABLE;}
+    },
+    async checkoutDelivery() {
+      if (!restaurantWhatsappAiDeliveryEnabled()) return DELIVERY_DISABLED;
+      if(inbound.kind!=='TEXT'||result.phase==='HUMAN_HANDOFF')return DELIVERY_FINALIZE_HELP;
+      const command=parseDeliveryFinalizeCommand(inbound.text);
+      if(!command)return DELIVERY_FINALIZE_HELP;
+      // Same idempotency namespace as pickup: one order per confirmed cart,
+      // regardless of whether the customer later attempts another modality.
+      const keys=pickupCheckoutKeys(conversationKey,command.token);
+      try {
+        const prepared=await withActiveClaim(async(db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF')return null;
+          const existing=await db.order.findFirst({where:{restaurantId,creationActor:keys.actor,creationRequestKey:keys.key},select:{id:true}});
+          if(existing)return {kind:'EXISTS'} as const;
+          const delivery=await readConfirmedWhatsappDelivery(db,identity,command.token,command.code);
+          return delivery?{kind:'DELIVERY',delivery} as const:null;
+        });
+        if(!prepared)return DELIVERY_UNAVAILABLE;
+        if(prepared.kind==='EXISTS')return 'Este carrinho já gerou um pedido. Nenhum pedido adicional foi criado. Solicite um atendente para consultar ou alterar o pedido.';
+        const expected=prepared.delivery;
+        const creationRequest={...keys,fingerprint:cartFingerprint(['whatsapp-delivery-cash-v1',expected.draft.code,expected.draft.fingerprint,expected.draft.scopeFingerprint,expected.draft.ciphertext,command.name])};
+        const order=await createOrderService.execute({
+          creationRequest,restaurantId,userRestaurantId:restaurantId,type:OrderType.DELIVERY,
+          payOnDelivery:true,payOnDeliveryMethod:PaymentMethod.DINHEIRO,
+          customerName:command.name,customerPhone:inbound.jid.split('@')[0],...expected.address,
+          items:expected.state.lines.map(({productId,quantity,configurationVersion,ingredientIds,optionIds,optionQuantities,removedCompositionItemIds,portions,comboSelections})=>
+            ({productId,quantity,configurationVersion,ingredientIds,optionIds,optionQuantities,removedCompositionItemIds,portions,comboSelections})),
+        },async(db,pricing)=>{
+          if(!restaurantWhatsappAiDeliveryEnabled()||!(await restaurantAccessService.evaluate(restaurantId,db))?.allowed||
+              !await connectionStillActive(db,restaurantId,binding))throw new OrderRequestError('Checkout indisponível.');
+          const session=await lockSession(db,identity);
+          if(!session||session.expired||session.activeEventKey!==eventKey||session.phase==='HUMAN_HANDOFF'||
+              !await validateAndConsumeWhatsappDelivery(db,identity,expected,pricing))throw new OrderRequestError('Cotação de entrega desatualizada.');
+        });
+        if(order.restaurantId!==restaurantId||order.type!==OrderType.DELIVERY||order.paid||
+            Math.round(Number(order.total)*100)!==expected.draft.totalCents)return PICKUP_CHECKOUT_FAILED;
+        return 'Pedido de delivery registrado. Total com frete: '+Number(order.total).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+
+          '. Pagamento em dinheiro na entrega. Nenhum pagamento foi confirmado. Para alterar o pedido, solicite um atendente.';
+      }catch{return PICKUP_CHECKOUT_FAILED;}
+    },
     async checkoutPickup() {
       if (!restaurantWhatsappAiCheckoutEnabled()) return PICKUP_CHECKOUT_DISABLED;
       if (inbound.kind !== 'TEXT' || result.phase === 'HUMAN_HANDOFF') return PICKUP_CHECKOUT_HELP;
