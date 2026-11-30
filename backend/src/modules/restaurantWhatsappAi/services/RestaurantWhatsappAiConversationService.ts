@@ -1,3 +1,4 @@
+import { whatsappAiMayRespond } from '../domain/restaurantWhatsappAiPreferences.js';
 import { createHash } from 'node:crypto';
 import { parseFriendlyIntent, restaurantWhatsappAiFriendlyEnabled, friendlyGreeting, friendlyFinancialReply, friendlyMenuLink,
   FRIENDLY_STALE, FRIENDLY_PAYMENT_HELP, FRIENDLY_ADDRESS } from '../domain/restaurantWhatsappAiFriendlyPolicy.js';
@@ -49,9 +50,15 @@ async function connectionStillActive(db: TenantDbClient, restaurantId: number, i
     WHERE c."restaurantId" = ${restaurantId} AND c."externalInstanceId" = ${input.instanceName}
       AND c."webhookSecretHash" = ${hash} AND c."provider" = 'EVOLUTION'
       AND c."status" = 'CONNECTED' AND r."active" = true AND s."whatsappEnabled" = true
+      AND s."whatsappAiEnabled" = true
     FOR SHARE OF c, r, s
   `;
-  return rows.length === 1;
+  if (rows.length !== 1) return false;
+  const settings = await db.restaurantSettings.findUnique({
+    where: { restaurantId },
+    select: { whatsappAiEnabled: true, whatsappAiBusinessHoursOnly: true, isOpenForOrders: true, businessHours: true, timezone: true },
+  });
+  return settings !== null && whatsappAiMayRespond(settings);
 }
 
 async function lockSession(db: TenantDbClient, identity: Identity) {

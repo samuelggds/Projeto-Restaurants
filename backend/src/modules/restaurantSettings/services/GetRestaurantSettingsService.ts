@@ -74,6 +74,10 @@ type RestaurantSettingsFallback = {
   landingPageEnabled: boolean;
   whatsapp: string | null;
   whatsappEnabled: boolean;
+  whatsappAiEnabled: boolean;
+  whatsappAiTypingEnabled: boolean;
+  whatsappAiMinDelaySeconds: number;
+  whatsappAiBusinessHoursOnly: boolean;
   whatsappDisplayName: string | null;
   whatsappDefaultMessage: string | null;
   receiveOrdersOnWhatsapp: boolean;
@@ -182,6 +186,10 @@ class GetRestaurantSettingsService {
         landingPageEnabled: false,
         whatsapp: String(restaurant.whatsapp || '').trim() || null,
         whatsappEnabled: false,
+        whatsappAiEnabled: true,
+        whatsappAiTypingEnabled: true,
+        whatsappAiMinDelaySeconds: 3,
+        whatsappAiBusinessHoursOnly: false,
         whatsappDisplayName: null,
         whatsappDefaultMessage: null,
         receiveOrdersOnWhatsapp: false,

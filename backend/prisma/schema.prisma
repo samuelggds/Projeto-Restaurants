@@ -1615,6 +1615,10 @@ model RestaurantSettings {
 
   // WhatsApp
   whatsappEnabled            Boolean @default(false)
+  whatsappAiEnabled          Boolean @default(true)
+  whatsappAiTypingEnabled    Boolean @default(true)
+  whatsappAiMinDelaySeconds  Int     @default(3)
+  whatsappAiBusinessHoursOnly Boolean @default(false)
   whatsappDisplayName        String?
   whatsappDefaultMessage     String?
   receiveOrdersOnWhatsapp    Boolean @default(false)

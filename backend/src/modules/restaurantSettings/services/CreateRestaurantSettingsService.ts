@@ -1,3 +1,4 @@
+import { normalizeWhatsappAiPreferences } from '../../restaurantWhatsappAi/domain/restaurantWhatsappAiPreferences.js';
 import { isBoundedEmail } from '../../../validators/boundedEmail.js';
 import type { Prisma } from '@prisma/client';
 import restaurantSettingsRepository from '../repositories/RestaurantSettingsRepository.js';
@@ -91,6 +92,10 @@ type CreateRestaurantSettingsPayload = {
   companyContractFileUrl?: string | null;
   whatsapp?: string | null;
   whatsappEnabled?: boolean;
+  whatsappAiEnabled?: boolean;
+  whatsappAiTypingEnabled?: boolean;
+  whatsappAiMinDelaySeconds?: number;
+  whatsappAiBusinessHoursOnly?: boolean;
   whatsappDisplayName?: string | null;
   whatsappDefaultMessage?: string | null;
   receiveOrdersOnWhatsapp?: boolean;
@@ -180,6 +185,10 @@ class CreateRestaurantSettingsService {
     companyContractFileUrl,
     whatsapp,
     whatsappEnabled,
+    whatsappAiEnabled,
+    whatsappAiTypingEnabled,
+    whatsappAiMinDelaySeconds,
+    whatsappAiBusinessHoursOnly,
     whatsappDisplayName,
     whatsappDefaultMessage,
     receiveOrdersOnWhatsapp,
@@ -477,6 +486,12 @@ class CreateRestaurantSettingsService {
       customDomainRequested: normalizedCustomDomainRequested,
       landingPageEnabled: normalizedLandingPageEnabled,
       whatsappEnabled: normalizedWhatsappEnabled,
+      ...normalizeWhatsappAiPreferences({
+        whatsappAiEnabled,
+        whatsappAiTypingEnabled,
+        whatsappAiMinDelaySeconds,
+        whatsappAiBusinessHoursOnly,
+      }),
       whatsappDisplayName: normalizeOptionalText(
         whatsappDisplayName,
         'Nome exibido no WhatsApp',

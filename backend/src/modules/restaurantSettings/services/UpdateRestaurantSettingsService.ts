@@ -1,3 +1,4 @@
+import { normalizeWhatsappAiPreferences } from '../../restaurantWhatsappAi/domain/restaurantWhatsappAiPreferences.js';
 import { isBoundedEmail } from '../../../validators/boundedEmail.js';
 import { NfcDebtDeadlineMode, type Prisma } from '@prisma/client';
 import { normalizeNfcDebtDeadlineMode, assertNfcClosingSchedule } from '../../nfcRegistration/domain/nfcComandaDeadline.js';
@@ -87,6 +88,10 @@ type UpdateRestaurantSettingsPayload = {
   companyContractFileUrl?: string | null;
   whatsapp?: string | null;
   whatsappEnabled?: boolean;
+  whatsappAiEnabled?: boolean;
+  whatsappAiTypingEnabled?: boolean;
+  whatsappAiMinDelaySeconds?: number;
+  whatsappAiBusinessHoursOnly?: boolean;
   whatsappDisplayName?: string | null;
   whatsappDefaultMessage?: string | null;
   receiveOrdersOnWhatsapp?: boolean;
@@ -234,6 +239,10 @@ class UpdateRestaurantSettingsService {
     companyContractFileUrl,
     whatsapp,
     whatsappEnabled,
+    whatsappAiEnabled,
+    whatsappAiTypingEnabled,
+    whatsappAiMinDelaySeconds,
+    whatsappAiBusinessHoursOnly,
     whatsappDisplayName,
     whatsappDefaultMessage,
     receiveOrdersOnWhatsapp,
@@ -697,6 +706,12 @@ class UpdateRestaurantSettingsService {
       customDomainRequested: normalizedCustomDomainRequested,
       landingPageEnabled: normalizedLandingPageEnabled,
       whatsappEnabled: normalizedWhatsappEnabled,
+      ...normalizeWhatsappAiPreferences({
+        whatsappAiEnabled,
+        whatsappAiTypingEnabled,
+        whatsappAiMinDelaySeconds,
+        whatsappAiBusinessHoursOnly,
+      }),
       whatsappDisplayName:
         whatsappDisplayName === undefined
           ? undefined

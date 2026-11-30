@@ -42,6 +42,13 @@ test('friendly checkout keeps revisions private and requires exact explicit amou
         assert.doesNotMatch(body,/\b[cmopd][a-f0-9]{12}\b/u);
       }
     };
+    const defaults=await prisma.restaurantSettings.findMany({where:{restaurantId:{in:[a,b]}},select:{whatsappAiEnabled:true,whatsappAiTypingEnabled:true,whatsappAiMinDelaySeconds:true,whatsappAiBusinessHoursOnly:true}});
+    assert.equal(defaults.length,2);
+    for(const settings of defaults)assert.deepEqual(settings,{whatsappAiEnabled:true,whatsappAiTypingEnabled:true,whatsappAiMinDelaySeconds:3,whatsappAiBusinessHoursOnly:false});
+    await prisma.restaurantSettings.update({where:{restaurantId:a},data:{whatsappAiEnabled:false}});
+    assert.equal((await send(inputA,'ver cardápio')).status,'NO_REPLY');
+    assert.equal((await send(inputB,'ver cardápio')).status,'REPLY');
+    await prisma.restaurantSettings.update({where:{restaurantId:a},data:{whatsappAiEnabled:true}});
     await mount();
     const command='Confirmo o pagamento em dinheiro de R$ 50,00 para retirada. Meu nome é João Silva';
     await reply(inputB,command);
