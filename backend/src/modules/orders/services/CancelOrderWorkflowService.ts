@@ -181,6 +181,7 @@ class CancelOrderWorkflowService {
       return { order, refunded: false };
     }
 
+    if(order.whatsappPixCheckout) throw new OrderCancellationError('Concilie o Pix original antes de cancelar este pedido.');
     await this.ensureOpenFinanceCanCancel(order);
 
     try {

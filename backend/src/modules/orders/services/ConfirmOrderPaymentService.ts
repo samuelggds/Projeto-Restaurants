@@ -51,6 +51,7 @@ class ConfirmOrderPaymentService {
       return order;
     }
 
+    if(order.whatsappPixCheckout)throw new Error('Este Pix deve ser confirmado pelo provedor.');
     const paymentMethod = order.payOnDeliveryMethod || order.paymentMethod;
     const confirmationKind = resolveManualPaymentConfirmationKind(order);
     const isDeliveryCash = confirmationKind === 'DELIVERY_CASH';

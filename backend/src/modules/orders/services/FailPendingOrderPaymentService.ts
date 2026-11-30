@@ -45,6 +45,9 @@ class FailPendingOrderPaymentService {
           : null;
 
     if (!order || order.paid === true) return order;
+    // WhatsApp attempts are expired only by the dedicated reconciler after
+    // matching the original account and terminal evidence (or no dispatch).
+    if(order.whatsappPixCheckout)return order;
     if (order.status === OrderStatus.CANCELADO) {
       await reconcileTableOrderingAfterCommit(order, 'PAYMENT_CANCELED');
       return order;

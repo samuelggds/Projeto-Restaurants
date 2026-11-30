@@ -30,9 +30,9 @@ function mercadoPagoApiBaseUrl() {
 async function mercadoPagoJson<T>(
   restaurantId: number | null | undefined,
   path: string,
-  options: { method?: 'GET' | 'POST'; body?: unknown; idempotencyKey?: string } = {},
+  options: { method?: 'GET' | 'POST'; body?: unknown; idempotencyKey?: string; expectedConnection?:string } = {},
 ): Promise<T> {
-  const accessToken = await getAccessToken(restaurantId);
+  const accessToken = options.expectedConnection?await getMercadoPagoAccessToken(Number(restaurantId),options.expectedConnection):await getAccessToken(restaurantId);
   const response = await fetch(`${mercadoPagoApiBaseUrl()}${path}`, {
     method: options.method || 'GET',
     redirect: 'error',
@@ -220,4 +220,22 @@ export async function getMercadoPagoOrderApi(restaurantId?: number | null) {
         },
       ),
   };
+}
+
+/** Recover by a server-generated reference only. A zero or ambiguous result
+ * is not evidence that no charge exists. Never issue a new charge here. */
+export async function searchMercadoPagoPixByReference(restaurantId:number,orderId:number,createdAt:Date,expectedConnection:string) {
+  if(!Number.isSafeInteger(restaurantId)||restaurantId<=0||!Number.isSafeInteger(orderId)||orderId<=0)return null;
+  const externalReference='orderpix:'+restaurantId+':'+orderId;
+  const params=new URLSearchParams({external_reference:externalReference,sort:'date_created',criteria:'desc',
+    range:'date_created',begin_date:new Date(createdAt.getTime()-60_000).toISOString(),
+    end_date:new Date().toISOString(),limit:'2',offset:'0'});
+  const response=await mercadoPagoJson<{paging?:{total?:number};results?:Array<{id?:string|number;external_reference?:string;payment_method_id?:string}>}>(
+    restaurantId,'/v1/payments/search?'+params.toString(),{expectedConnection});
+  if(response.paging?.total!==1||!Array.isArray(response.results)||response.results.length!==1)return null;
+  const candidate=response.results[0];
+  if(candidate.external_reference!==externalReference||candidate.payment_method_id!=='pix'||
+      (typeof candidate.id==='number'&&!Number.isSafeInteger(candidate.id)))return null;
+  const id=String(candidate.id||'');
+  return /^[1-9][0-9]{0,31}$/u.test(id)?id:null;
 }

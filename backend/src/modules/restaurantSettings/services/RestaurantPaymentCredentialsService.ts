@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import type { Prisma, RestaurantSettings } from '@prisma/client';
 import prisma from '../../../config/prisma.js';
 import restaurantSettingsRepository, {
@@ -120,7 +121,7 @@ export async function saveRestaurantOAuthCredentials(
   validRestaurantId(restaurantId);
   if (provider !== 'MERCADO_PAGO') throw new Error('Provedor OAuth não suportado.');
 
-  const data = encryptCredentialData(credentialsData(credentials), restaurantId);
+  const data = encryptCredentialData({...credentialsData(credentials),mercadoPagoConnectionId:randomUUID()}, restaurantId);
 
   await withCredentialLock(restaurantId, async (tx) => {
     await tx.restaurantSettings.upsert({
@@ -189,15 +190,24 @@ function reusableToken(row: RestaurantSettings) {
   return null;
 }
 
-async function getAccessToken(restaurantId: number): Promise<string> {
+export function mercadoPagoConnectionFingerprint(settings:{mercadoPagoConnectionId?:string|null;mercadoPagoPublicKey?:string|null}|null|undefined){
+  return settings?.mercadoPagoConnectionId&&settings.mercadoPagoPublicKey
+    ?createHash('sha256').update(JSON.stringify([settings.mercadoPagoConnectionId,settings.mercadoPagoPublicKey])).digest('hex'):null;
+}
+function assertExpectedConnection(row:RestaurantSettings|null|undefined,expected?:string){
+  if(expected&&(!row||row.pixProvider!=='MERCADO_PAGO'||!row.mercadoPagoAccessToken||
+    mercadoPagoConnectionFingerprint(row)!==expected))throw reconnectError();
+}
+async function getAccessToken(restaurantId: number, expectedConnection?:string): Promise<string> {
   validRestaurantId(restaurantId);
 
   const names = fields.MERCADO_PAGO;
   const existing = await restaurantSettingsRepository.findByRestaurantId(restaurantId);
 
+  assertExpectedConnection(existing,expectedConnection);
   if (!existing || !readSecret(existing, names.access)) {
     const global =
-      process.env.NODE_ENV !== 'production' &&
+      !expectedConnection && process.env.NODE_ENV !== 'production' &&
       process.env.ALLOW_GLOBAL_PAYMENT_FALLBACK === 'true'
         ? String(process.env[names.global] || '').trim()
         : '';
@@ -211,6 +221,7 @@ async function getAccessToken(restaurantId: number): Promise<string> {
   return withCredentialLock(restaurantId, async (tx) => {
     const row = await tx.restaurantSettings.findUnique({ where: { restaurantId } });
     if (!row) throw reconnectError();
+    assertExpectedConnection(row,expectedConnection);
 
     const latestToken = reusableToken(row);
     if (latestToken) return latestToken;
@@ -220,6 +231,7 @@ async function getAccessToken(restaurantId: number): Promise<string> {
 
     const refreshed = await requestRefresh(refreshToken);
     refreshed.publicKey ??= row.mercadoPagoPublicKey;
+    if(expectedConnection&&refreshed.publicKey!==row.mercadoPagoPublicKey)throw reconnectError();
 
     const data = encryptCredentialData(credentialsData(refreshed), restaurantId);
     const updated = await tx.restaurantSettings.updateMany({
@@ -227,12 +239,14 @@ async function getAccessToken(restaurantId: number): Promise<string> {
         restaurantId,
         mercadoPagoAccessToken: row.mercadoPagoAccessToken,
         mercadoPagoRefreshToken: row.mercadoPagoRefreshToken,
+        ...(expectedConnection?{mercadoPagoConnectionId:row.mercadoPagoConnectionId}:{}),
       },
       data,
     });
 
     if (updated.count !== 1) {
       const changed = await tx.restaurantSettings.findUnique({ where: { restaurantId } });
+      assertExpectedConnection(changed,expectedConnection);
       const token = changed && reusableToken(changed);
       if (token) return token;
       throw reconnectError();
@@ -242,6 +256,6 @@ async function getAccessToken(restaurantId: number): Promise<string> {
   });
 }
 
-export function getMercadoPagoAccessToken(restaurantId: number) {
-  return getAccessToken(restaurantId);
+export function getMercadoPagoAccessToken(restaurantId: number,expectedConnection?:string) {
+  return getAccessToken(restaurantId,expectedConnection);
 }

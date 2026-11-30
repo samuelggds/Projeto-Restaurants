@@ -16,6 +16,7 @@ class OrderPendingPixPaymentReconciliationJob {
         paid: false,
         payOnDelivery: false,
         paymentMethod: PaymentMethod.PIX,
+        whatsappPixCheckout: false,
         pixPaymentId: { not: null },
         createdAt: { lte: new Date(now.getTime() - MINIMUM_ORDER_AGE_MS) },
         pixExpiresAt: { gt: now },

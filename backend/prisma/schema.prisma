@@ -1219,6 +1219,7 @@ model Order {
   creationRequestKey              String?
   creationActor                   String?
   creationFingerprint             String?
+  whatsappPixCheckout             Boolean                    @default(false)
   id                              Int                        @id @default(autoincrement())
   publicId                        String                     @unique @default(uuid())
   total                           Decimal                    @db.Decimal(10, 2)
@@ -1315,6 +1316,7 @@ model Order {
   @@index([assignedCourierId, deliveryStartedAt])
   @@index([restaurantId, userId, status, paid, deliveredAt])
   @@index([status, paid, pixExpiresAt])
+  @@index([whatsappPixCheckout, paid, id])
   @@index([restaurantId, tableSessionId, participantId, createdAt])
   @@index([restaurantId, capacityQueuedAt, capacityAdmittedAt, createdAt])
 }
@@ -1336,6 +1338,7 @@ model OrderPaymentAttempt {
   providerStatus       String?
   providerStatusDetail String?
   providerRequestId    String?
+  whatsappPixAccountFingerprint String? @db.VarChar(64)
   failureCode          String?
   failureMessage       String?
   idempotencyKey       String                    @unique
@@ -1657,6 +1660,7 @@ model RestaurantSettings {
   mercadoPagoRefreshToken   String?
   mercadoPagoTokenExpiresAt DateTime?
   mercadoPagoPublicKey      String?
+  mercadoPagoConnectionId   String? @db.VarChar(36)
   picpayToken               String?
   asaasAccessToken          String?
   asaasAccountId            String?

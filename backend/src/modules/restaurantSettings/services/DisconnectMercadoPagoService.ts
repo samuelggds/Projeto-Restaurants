@@ -27,6 +27,7 @@ class DisconnectMercadoPagoService {
       mercadoPagoRefreshToken: null,
       mercadoPagoTokenExpiresAt: null,
       mercadoPagoPublicKey: null,
+      mercadoPagoConnectionId: null,
       ...(disablesPix ? { acceptsPix: false } : {}),
       ...(disablesCard ? { acceptsCard: false } : {}),
     });

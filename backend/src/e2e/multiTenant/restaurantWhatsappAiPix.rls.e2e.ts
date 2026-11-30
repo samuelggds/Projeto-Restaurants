@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import test from 'node:test';
+import {expireUndispatchedWhatsappPix} from '../../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiPixService.js';
 import orderPixPaymentService from '../../modules/orders/services/OrderPixPaymentService.js';
 import {interpretRestaurantWhatsappAiText, type RestaurantWhatsappAiTextCompletion} from '../../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiTextService.js';
 import {prisma,runtimePrisma,resetTenantE2EDatabase,seedTenantE2EFixture} from './tenantE2EHarness.js';
@@ -18,7 +19,7 @@ test('Pix checkout persists one attempt and never redispatches an uncertain paym
     const a=fixture.restaurants.a.id,b=fixture.restaurants.b.id;
     Object.assign(process.env,{...env,RESTAURANT_WHATSAPP_AI_PILOT_IDS:[a,b].join(',')});
     await prisma.restaurantSettings.updateMany({where:{restaurantId:{in:[a,b]}},
-      data:{whatsappEnabled:true,acceptsPickup:true,isOpenForOrders:true,autoAcceptOrders:true,acceptsPix:true,pixProvider:'MERCADO_PAGO',mercadoPagoAccessToken:'fixture-access',mercadoPagoRefreshToken:'fixture-refresh',mercadoPagoPublicKey:'fixture-public'}});
+      data:{whatsappEnabled:true,acceptsPickup:true,isOpenForOrders:true,autoAcceptOrders:true,acceptsPix:true,pixProvider:'MERCADO_PAGO',mercadoPagoAccessToken:'fixture-access',mercadoPagoRefreshToken:'fixture-refresh',mercadoPagoPublicKey:'fixture-public',mercadoPagoConnectionId:randomUUID()}});
     const inputA={instanceName:['gastronexa-test',a,'0123456789abcdef'].join('-'),webhookToken:'a'.repeat(64)};
     const inputB={instanceName:['gastronexa-test',b,'fedcba9876543210'].join('-'),webhookToken:'b'.repeat(64)};
     for(const [restaurantId,input] of [[a,inputA],[b,inputB]] as const){
@@ -68,6 +69,7 @@ test('Pix checkout persists one attempt and never redispatches an uncertain paym
     assert.equal(attempt.status,'PROCESSING');
     assert.equal(attempt.providerStatus,'whatsapp_pix_dispatched');
     assert.equal(Number(attempt.amount),50);
+    await prisma.restaurantSettings.update({where:{restaurantId:a},data:{mercadoPagoConnectionId:randomUUID()}});
     assert.match(await reply(inputA,'pix status '+c),/Nenhuma nova cobrança/u);
     await reply(inputA,command);
     const next=await mount();
@@ -76,6 +78,17 @@ test('Pix checkout persists one attempt and never redispatches an uncertain paym
     assert.equal(await prisma.order.count(),before+1);
     assert.equal((await prisma.product.findUniqueOrThrow({where:{id:fixture.products.a.id}})).stock,3);
     assert.equal(calls,0);
+    assert.ok(order.creationActor&&order.creationRequestKey);
+    const identity={restaurantId:a,orderId:order.id,keys:{actor:order.creationActor,key:order.creationRequestKey}};
+    const future=new Date(Date.now()+86400000);
+    assert.equal(await expireUndispatchedWhatsappPix(identity,future),false);
+    assert.equal((await prisma.product.findUniqueOrThrow({where:{id:fixture.products.a.id}})).stock,3);
+    // Simulate a separate crash before dispatch, not a production retry.
+    await prisma.orderPaymentAttempt.update({where:{id:attempt.id},data:{status:'PENDING',providerStatus:'whatsapp_pix_reserved'}});
+    const results=await Promise.all([expireUndispatchedWhatsappPix(identity,future),expireUndispatchedWhatsappPix(identity,future)]);
+    assert.equal(results.filter(Boolean).length,1);
+    assert.equal((await prisma.product.findUniqueOrThrow({where:{id:fixture.products.a.id}})).stock,5);
+    assert.equal((await prisma.order.findUniqueOrThrow({where:{id:order.id}})).status,'CANCELADO');
   }finally{
     orderPixPaymentService.createPixPayment=originalCreate;
     for(const [key,value] of Object.entries(previous)){
