@@ -46,6 +46,8 @@ test(
       return {
         paymentId,
         provider: 'MERCADO_PAGO' as const,
+        paymentMethodId: 'pix',
+        metadataRestaurantId: String(expected.restaurantId),
         status: 'approved',
         statusDetail: null,
         isApproved: true,

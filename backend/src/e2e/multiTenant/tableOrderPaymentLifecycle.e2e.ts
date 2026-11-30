@@ -79,6 +79,8 @@ test(
         status: 'approved',
         statusDetail: null,
         provider: 'MERCADO_PAGO' as const,
+        paymentMethodId: 'pix',
+        metadataRestaurantId: String(restaurantId),
         isApproved: true,
         sameRestaurant: true,
         externalReference: `orderpix:${restaurantId}:${expectedOrderId}`,
