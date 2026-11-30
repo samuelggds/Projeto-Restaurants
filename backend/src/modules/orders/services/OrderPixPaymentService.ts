@@ -1,3 +1,12 @@
+import type {
+  PixPaymentPayload,
+  AsaasErrorItem,
+  AsaasCustomerPayload,
+  AsaasPaymentPayload,
+  AsaasPixQrCodePayload,
+  PagarmeChargePayload,
+  PagarmeOrderPayload,
+} from './pixProviderResponseTypes.js';
 import { MercadoPagoConfig, Payment } from 'mercadopago';
 import { parseProviderPaymentId, normalizeTxid } from './pixPayload.js';
 import productRepository from '../../products/repositories/ProductRepository.js';
@@ -90,81 +99,6 @@ type PaymentApprovalPayload = PaymentStatusPayload & {
   expectedOrderId?: number | string;
   expectedAmount?: number | string;
   expectedCurrency?: string;
-};
-
-type PixPaymentPayload = {
-  id?: string | number;
-  status?: string;
-  status_detail?: string;
-  external_reference?: string;
-  transaction_amount?: number;
-  currency_id?: string;
-  payment_method_id?: string;
-  point_of_interaction?: {
-    transaction_data?: {
-      qr_code?: string;
-      qr_code_base64?: string;
-    };
-  };
-  metadata?: {
-    restaurant_id?: string;
-  };
-};
-
-type AsaasErrorItem = {
-  code?: string;
-  description?: string;
-};
-
-type AsaasCustomerPayload = {
-  id?: string;
-  errors?: AsaasErrorItem[];
-};
-
-type AsaasPaymentPayload = {
-  id?: string;
-  status?: string;
-  externalReference?: string;
-  value?: number;
-  currency?: string;
-  errors?: AsaasErrorItem[];
-};
-
-type AsaasPixQrCodePayload = {
-  payload?: string;
-  encodedImage?: string;
-  errors?: AsaasErrorItem[];
-};
-
-type PagarmeChargePayload = {
-  id?: string;
-  amount?: number;
-  paid_amount?: number;
-  status?: string;
-  currency?: string;
-  payment_method?: string;
-  order?: {
-    code?: string;
-    metadata?: Record<string, unknown>;
-  };
-  last_transaction?: {
-    id?: string;
-    status?: string;
-    amount?: number;
-    qr_code?: string;
-    qr_code_url?: string;
-    expires_at?: string;
-  };
-};
-
-type PagarmeOrderPayload = {
-  id?: string;
-  code?: string;
-  amount?: number;
-  currency?: string;
-  status?: string;
-  charges?: PagarmeChargePayload[];
-  message?: string;
 };
 
 
