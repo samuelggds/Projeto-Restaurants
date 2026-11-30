@@ -65,12 +65,14 @@ type CreatePixPayload = {
   /** Supplied only by a persisted, immutable payment attempt. */
   idempotencyKey?: string;
   resumeOnly?: boolean;
+  expectedMercadoPagoConnection?:string;
 };
 
 type PaymentStatusPayload = {
   paymentId: string;
   restaurantId?: number | string;
   timeoutMs?: number;
+  expectedMercadoPagoConnection?:string;
 };
 
 type PixPaymentCreationResult = {
@@ -97,6 +99,7 @@ type PixPaymentPayload = {
   external_reference?: string;
   transaction_amount?: number;
   currency_id?: string;
+  payment_method_id?: string;
   point_of_interaction?: {
     transaction_data?: {
       qr_code?: string;
@@ -308,8 +311,12 @@ class OrderPixPaymentService {
     }
   }
 
-  async getMercadoPagoPaymentApi(restaurantId?: number) {
+  async getMercadoPagoPaymentApi(restaurantId?: number,expectedConnection?:string) {
     const normalizedRestaurantId = Number(restaurantId || 0);
+    if(expectedConnection){
+      const accessToken=await getMercadoPagoAccessToken(normalizedRestaurantId,expectedConnection);
+      return new Payment(new MercadoPagoConfig({accessToken}));
+    }
     const allowGlobalFallback =
       process.env.NODE_ENV !== 'production' &&
       process.env.ALLOW_GLOBAL_PAYMENT_FALLBACK === 'true';
@@ -414,6 +421,7 @@ class OrderPixPaymentService {
     expiresAt,
     idempotencyKey,
     resumeOnly = false,
+    expectedMercadoPagoConnection,
   }: CreatePixPayload): Promise<PixPaymentCreationResult> {
     const normalizedRestaurantId = Number(restaurantId);
     const normalizedType = String(type || '').toUpperCase();
@@ -769,7 +777,7 @@ class OrderPixPaymentService {
       );
     }
 
-    const paymentApi = await this.getMercadoPagoPaymentApi(normalizedRestaurantId);
+    const paymentApi = await this.getMercadoPagoPaymentApi(normalizedRestaurantId,expectedMercadoPagoConnection);
 
     const baseBody = {
       transaction_amount: totalAmount,
@@ -832,6 +840,7 @@ class OrderPixPaymentService {
   async recoverExistingPixPayment({
     paymentId,
     restaurantId,
+    expectedMercadoPagoConnection,
   }: PaymentStatusPayload) {
     const normalizedPaymentId = String(paymentId || '').trim();
     if (!normalizedPaymentId) {
@@ -954,7 +963,7 @@ class OrderPixPaymentService {
       };
     }
 
-    const paymentApi = await this.getMercadoPagoPaymentApi(normalizedRestaurantId);
+    const paymentApi = await this.getMercadoPagoPaymentApi(normalizedRestaurantId,expectedMercadoPagoConnection);
     const response = (await paymentApi.get({ id: parsedPaymentId.rawPaymentId })) as unknown;
     const payment =
       typeof response === 'object' && response !== null
@@ -1039,7 +1048,7 @@ class OrderPixPaymentService {
     return { provider: PIX_PROVIDERS.ASAAS, canceledAtProvider: true };
   }
 
-  async getPaymentStatus({ paymentId, restaurantId, timeoutMs }: PaymentStatusPayload) {
+  async getPaymentStatus({ paymentId, restaurantId, timeoutMs, expectedMercadoPagoConnection }: PaymentStatusPayload) {
     const normalizedPaymentId = String(paymentId || '').trim();
     if (!normalizedPaymentId) {
       throw new Error('Pagamento PIX inválido.');
@@ -1185,6 +1194,7 @@ class OrderPixPaymentService {
       Number.isInteger(normalizedRestaurantIdNumber) && normalizedRestaurantIdNumber > 0
         ? normalizedRestaurantIdNumber
         : undefined,
+      expectedMercadoPagoConnection,
     );
 
     const response = (await paymentApi.get({
@@ -1210,6 +1220,8 @@ class OrderPixPaymentService {
       status,
       statusDetail: String(paymentData?.status_detail || '').trim().toLowerCase() || null,
       provider: PIX_PROVIDERS.MERCADO_PAGO,
+      paymentMethodId: String(paymentData?.payment_method_id || '').trim(),
+      metadataRestaurantId,
       isApproved: APPROVED_PAYMENT_STATUSES.has(status),
       sameRestaurant,
       externalReference: String(paymentData?.external_reference || '').trim(),
@@ -1228,13 +1240,16 @@ class OrderPixPaymentService {
     expectedAmount,
     expectedCurrency = 'BRL',
     timeoutMs,
+    expectedMercadoPagoConnection,
   }: PaymentApprovalPayload) {
     const statusResult = await this.getPaymentStatus({
       paymentId,
       restaurantId,
       timeoutMs,
+      ...(expectedMercadoPagoConnection?{expectedMercadoPagoConnection}:{}),
     });
 
+    if(expectedMercadoPagoConnection&&(!('paymentMethodId' in statusResult)||statusResult.paymentMethodId!=='pix'||!('metadataRestaurantId' in statusResult)||statusResult.metadataRestaurantId!==String(restaurantId)))throw new Error('Pix evidence does not match restaurant.');
     if (!statusResult.sameRestaurant) {
       throw new Error('Este pagamento PIX não pertence ao restaurante do pedido.');
     }

@@ -15,6 +15,7 @@ class OrderPixPaymentExpirationJob {
       status: { in: [OrderStatus.PENDENTE, OrderStatus.CANCELADO] },
       paid: false,
       payOnDelivery: false,
+      whatsappPixCheckout: false,
       OR: [
         {
           paymentMethod: PaymentMethod.PIX,

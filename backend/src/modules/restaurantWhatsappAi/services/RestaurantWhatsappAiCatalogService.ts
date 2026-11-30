@@ -1,3 +1,4 @@
+import { whatsappAiMayRespond } from '../domain/restaurantWhatsappAiPreferences.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { OrderType } from '@prisma/client';
 import prisma from '../../../config/prisma.js';
@@ -38,7 +39,11 @@ export async function authorizeRestaurantWhatsappAiConnection(input: ConnectionI
   if (!isRestaurantWhatsappAiPilotEnabled(row.restaurantId)) return null;
   const access = await restaurantAccessService.evaluate(row.restaurantId);
   if (access?.allowed !== true) return null;
-  return row.restaurantId;
+  const preferences = await withTenantDbContext(row.restaurantId, db => db.restaurantSettings.findUnique({
+    where: { restaurantId: row.restaurantId },
+    select: { whatsappEnabled: true, whatsappAiEnabled: true, whatsappAiBusinessHoursOnly: true, isOpenForOrders: true, businessHours: true, timezone: true },
+  }));
+  return preferences?.whatsappEnabled && whatsappAiMayRespond(preferences) ? row.restaurantId : null;
 }
 
 async function loadCatalog(restaurantId: number) {

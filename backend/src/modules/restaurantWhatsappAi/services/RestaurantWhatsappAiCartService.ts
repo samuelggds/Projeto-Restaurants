@@ -1,5 +1,11 @@
 import { OrderType } from '@prisma/client';
-import { restaurantWhatsappAiCheckoutEnabled } from '../domain/restaurantWhatsappAiCheckoutPolicy.js';
+import { restaurantWhatsappAiCheckoutEnabled, parsePickupCheckoutCommand } from '../domain/restaurantWhatsappAiCheckoutPolicy.js';
+import { parseWhatsappPixCommand } from '../domain/restaurantWhatsappAiPixPolicy.js';
+import { whatsappPixSettingsReady } from './RestaurantWhatsappAiPixService.js';
+import { parseDeliveryQuoteCommand, parseDeliveryFinalizeCommand } from '../domain/restaurantWhatsappAiDeliveryPolicy.js';
+import { FRIENDLY_HELP, FRIENDLY_STALE, FRIENDLY_UNAVAILABLE, FRIENDLY_ADDRESS, FRIENDLY_PAYMENT_HELP,
+  friendlyPaymentPrompt, normalizeFriendlyLabel, resolveFriendlyCartCommand, type FriendlyIntent } from '../domain/restaurantWhatsappAiFriendlyPolicy.js';
+import { parseCartCommand } from '../domain/restaurantWhatsappAiCartPolicy.js';
 import { restaurantWhatsappAiPixEnabled } from '../domain/restaurantWhatsappAiPixPolicy.js';
 import { restaurantWhatsappAiDeliveryEnabled, DELIVERY_QUOTE_TTL_MS, MAX_DELIVERY_QUOTE_ATTEMPTS, newDeliveryCode, sealDeliveryAddress, openDeliveryAddress, type DeliveryAddress } from '../domain/restaurantWhatsappAiDeliveryPolicy.js';
 import { getConfiguredDeliveryRoutingProviderId } from '../../orders/services/GetDeliveryRoutingProvider.js';
@@ -269,7 +275,21 @@ async function saveCart(db:TenantDbClient,identity:Identity,state:CartState) {
       "expiresAt"=EXCLUDED."expiresAt","updatedAt"=CURRENT_TIMESTAMP
   `;
 }
-function summarize(state:CartState,description:string[],prefix='Carrinho para retirada:') {
+function friendlySummary(state:CartState,description:string[],prefix?:string){
+  if(!state.lines.length)return 'Seu carrinho está vazio. 😊 Diga o que deseja pedir ou envie "ver cardápio".';
+  return [prefix||'🛒 *Olha como ficou seu carrinho:*',...description,
+    state.quote?'💰 *Total dos produtos: '+money(state.quote.totalCents)+'*':'Não consegui validar o total. Vamos revisar?',
+    'Se quiser alterar, diga "retire o item 1" ou "quantidade do item 1 para 2".',
+    ...(state.confirmed?[
+      ...(restaurantWhatsappAiCheckoutEnabled()?[restaurantWhatsappAiDeliveryEnabled()?
+        'Vai receber em casa 🛵 ou retirar no restaurante 🛍️? Responda "quero entrega" ou "vou retirar".':
+        'Prefere retirar no restaurante? 🛍️ Responda "vou retirar".']:['Solicite um atendente para finalizar.']),
+    ]:[state.proposal?'Há uma sugestão pendente. Responda "pode adicionar" se estiver de acordo.':
+      'Tudo certo? Responda "confirmo o carrinho" para revisar a modalidade.']),
+    'Ainda não registrei o pedido.'].join('\n\n');
+}
+function summarize(state:CartState,description:string[],prefix='Carrinho para retirada:',friendly=false) {
+  if(friendly)return friendlySummary(state,description,prefix==='Carrinho para retirada:'?undefined:prefix);
   if(!state.lines.length)return 'Seu carrinho está vazio. Envie "montar pedido".';
   return [prefix,...description,...(state.quote?['Total estimado: '+money(state.quote.totalCents)]:['Total indisponível. Revise os itens.']),
     'Código do carrinho: '+state.token,
@@ -289,16 +309,16 @@ function summarize(state:CartState,description:string[],prefix='Carrinho para re
     'Nenhum pedido foi criado ou pagamento realizado.'].join('\n');
 }
 function updatedCart(state:CartState,lines:CartLine[],quote:CartQuote|null):CartState {
-  return {...state,lines,quote,token:newCartToken('c'),confirmed:false,proposal:null,configuration:null,delivery:null,deliveryAttempts:0};
+  return {...state,lines,quote,token:newCartToken('c'),confirmed:false,proposal:null,configuration:null,delivery:null,deliveryAttempts:0,friendlyMode:null,friendlyPayment:null};
 }
 type Operation=CartCommand|{kind:'PROPOSE';lines:CartLine[]};
 
-async function runCart(db:TenantDbClient,restaurantId:number,state:CartState,command:Operation):Promise<CartResult> {
-  const unchanged=(body:string)=>({state,body});
+async function runCart(db:TenantDbClient,restaurantId:number,state:CartState,command:Operation,friendly=false):Promise<CartResult> {
+  const unchanged=(body:string)=>({state,body:friendly?friendlyCartError(body):body});
   if(command.kind==='HELP')return unchanged(CART_HELP);
   if(command.kind==='CLEAR') {
     if(command.token!==state.token)return unchanged(CART_STALE);
-    return {state:emptyCartState(),body:'Carrinho limpo. Nenhum pedido foi criado.'};
+    return {state:emptyCartState(),body:friendly?'Tudo bem! 🛒 Esvaziei seu carrinho. Nenhum pedido foi criado.':'Carrinho limpo. Nenhum pedido foi criado.'};
   }
   const isAvailable=await available(db,restaurantId);
   if(!isAvailable&&command.kind!=='REMOVE'&&command.kind!=='SHOW')return unchanged(CART_UNAVAILABLE);
@@ -313,7 +333,7 @@ async function runCart(db:TenantDbClient,restaurantId:number,state:CartState,com
     if(!entries.length)return unchanged(CART_UNAVAILABLE);
     const token=newCartToken('m');
     const menu={token,entries:entries.map(e=>({productId:e.product.id,fingerprint:e.fingerprint}))};
-    return {state:{...state,menu,configuration:null,proposal:null},body:[
+    return {state:{...state,menu,configuration:null,proposal:null,friendlyPayment:null},body:friendly?['📋 *Nosso cardápio*',...entries.map((e,i)=>String(i+1)+'. '+e.name),'Para escolher, diga "adicionar 2 do item 1" ou "opções do item 1". O valor final depende da montagem.'].join('\n\n'):[
       'Cardápio para montagem — código '+token,
       ...entries.map((e,i)=>String(i+1)+'. '+e.name),
       'Ver opções: opcoes '+token+' 1',
@@ -330,7 +350,7 @@ async function runCart(db:TenantDbClient,restaurantId:number,state:CartState,com
     if(!config||config.fingerprint!==entry.fingerprint)return unchanged(CART_STALE);
     if(command.kind==='OPTIONS') {
       const token=newCartToken('o');
-      return {state:{...state,configuration:{token,entry},proposal:null},body:[
+      return {state:{...state,configuration:{token,entry},proposal:null,friendlyPayment:null},body:friendly?['😋 *'+config.name+'*',...config.instructions,...config.choices.map(c=>String(c.ref)+'. '+c.description),'Escolha pelos números: personalizar 1 opções 1,2 sem 3 (ajuste aos itens exibidos). Para porções, extras ou combos, use porcoes 4,5, extras 1:2 ou combo 6:1.'].join('\n\n'):[
         config.name+' — opções '+token,...config.instructions,
         ...config.choices.map(c=>String(c.ref)+'. '+c.description),
         'Use personalizar '+token+' 1 e acrescente somente as escolhas desejadas:',
@@ -349,7 +369,7 @@ async function runCart(db:TenantDbClient,restaurantId:number,state:CartState,com
     const priced=await quoteCart(db,restaurantId,lines);
     if(!priced)return unchanged(CART_UNAVAILABLE);
     const next=updatedCart(state,lines,priced.quote);
-    return {state:next,body:summarize(next,priced.descriptions)};
+    return {state:next,body:summarize(next,priced.descriptions,undefined,friendly)};
   }
   if(command.kind==='PROPOSE') {
     const lines=appendCartLines(state.lines,command.lines);
@@ -357,7 +377,7 @@ async function runCart(db:TenantDbClient,restaurantId:number,state:CartState,com
     const priced=await quoteCart(db,restaurantId,lines);
     if(!priced)return unchanged(CART_UNAVAILABLE);
     const token=newCartToken('p');
-    return {state:{...state,proposal:{token,lines,quote:priced.quote}},body:[
+    return {state:{...state,proposal:{token,lines,quote:priced.quote},friendlyPayment:null},body:friendly?['Ótima escolha! 😋','🛒 *Sugestão para seu carrinho:*',...priced.descriptions,'💰 Total dos produtos: '+money(priced.quote.totalCents),'Posso adicionar esses itens? Responda "pode adicionar". Ainda não registrei o pedido.'].join('\n\n'):[
       'Sugestão de carrinho para retirada (ainda não aplicada):',...priced.descriptions,
       'Total estimado: '+money(priced.quote.totalCents),'Para aceitar: aceitar '+token,
       'Nenhum pedido foi criado ou pagamento realizado.',
@@ -369,32 +389,32 @@ async function runCart(db:TenantDbClient,restaurantId:number,state:CartState,com
     if(!priced||priced.quote.fingerprint!==state.proposal.quote.fingerprint)
       return {state:{...state,proposal:null},body:CART_STALE};
     const next=updatedCart(state,state.proposal.lines,priced.quote);
-    return {state:next,body:summarize(next,priced.descriptions)};
+    return {state:next,body:summarize(next,priced.descriptions,undefined,friendly)};
   }
   if(command.kind==='SHOW') {
     if(!state.lines.length)return unchanged('Seu carrinho está vazio. Envie "montar pedido".');
     const priced=isAvailable?await quoteCart(db,restaurantId,state.lines):null;
     if(!priced) {
       const next=updatedCart(state,state.lines,null);
-      return {state:next,body:summarize(next,state.lines.map((line,i)=>String(i+1)+'. Item indisponível ou desatualizado — qtd '+line.quantity))};
+      return {state:next,body:summarize(next,state.lines.map((line,i)=>String(i+1)+'. Item indisponível ou desatualizado — qtd '+line.quantity),undefined,friendly)};
     }
     const changed=state.quote?.fingerprint!==priced.quote.fingerprint;
     const next=changed?updatedCart(state,state.lines,priced.quote):state;
-    return {state:next,body:summarize(next,priced.descriptions)};
+    return {state:next,body:summarize(next,priced.descriptions,undefined,friendly)};
   }
   if(command.token!==state.token)return unchanged(CART_STALE);
   if(command.kind==='CONFIRM') {
     const priced=await quoteCart(db,restaurantId,state.lines);
     if(!priced) {
       const next=updatedCart(state,state.lines,null);
-      return {state:next,body:summarize(next,state.lines.map((line,i)=>String(i+1)+'. Item a revisar — qtd '+line.quantity),CART_UNAVAILABLE)};
+      return {state:next,body:summarize(next,state.lines.map((line,i)=>String(i+1)+'. Item a revisar — qtd '+line.quantity),friendly?FRIENDLY_UNAVAILABLE:CART_UNAVAILABLE,friendly)};
     }
     if(state.quote?.fingerprint!==priced.quote.fingerprint) {
       const next=updatedCart(state,state.lines,priced.quote);
-      return {state:next,body:summarize(next,priced.descriptions,'A cotação mudou. Revise antes de confirmar:')};
+      return {state:next,body:summarize(next,priced.descriptions,'A cotação mudou. Revise antes de confirmar:',friendly)};
     }
-    const next={...state,confirmed:true,proposal:null,configuration:null,token:newCartToken('c'),delivery:null,deliveryAttempts:0};
-    return {state:next,body:summarize(next,priced.descriptions,'Cotação confirmada. Você ainda pode alterar o carrinho:')};
+    const next={...state,confirmed:true,proposal:null,configuration:null,token:newCartToken('c'),delivery:null,deliveryAttempts:0,friendlyMode:null,friendlyPayment:null};
+    return {state:next,body:summarize(next,priced.descriptions,friendly?'Tudo certo! 🙌 Confira os itens:':'Cotação confirmada. Você ainda pode alterar o carrinho:',friendly)};
   }
   if(command.line>state.lines.length)return unchanged(CART_STALE);
   const candidate=state.lines.map(line=>({...line}));
@@ -410,16 +430,16 @@ async function runCart(db:TenantDbClient,restaurantId:number,state:CartState,com
   if(!priced&&command.kind==='QUANTITY')return unchanged(CART_UNAVAILABLE);
   // Removing an item is always safe, even when a different item is stale.
   const next=updatedCart(state,lines,priced?.quote||null);
-  return {state:next,body:summarize(next,priced?.descriptions||lines.map((line,i)=>String(i+1)+'. Item a revisar — qtd '+line.quantity))};
+  return {state:next,body:summarize(next,priced?.descriptions||lines.map((line,i)=>String(i+1)+'. Item a revisar — qtd '+line.quantity),undefined,friendly)};
 }
 
 /** Internal only: caller MUST hold the authenticated active conversation
  * row lock in this same transaction. No externally callable route.
  */
-export async function applyRestaurantWhatsappAiCart(db:TenantDbClient,identity:Identity,command:Operation) {
+export async function applyRestaurantWhatsappAiCart(db:TenantDbClient,identity:Identity,command:Operation,friendly=false) {
   const state=await loadCart(db,identity);
   if(!state)return null;
-  const result=await runCart(db,identity.restaurantId,state,command);
+  const result=await runCart(db,identity.restaurantId,friendly?{...state,friendlyPayment:null}:state,command,friendly);
   await saveCart(db,identity,result.state);
   return result.body;
 }
@@ -502,12 +522,12 @@ export async function beginWhatsappDeliveryQuote(db:TenantDbClient,identity:Iden
   const current=await quoteCart(db,identity.restaurantId,state.lines);
   if(!current||current.quote.fingerprint!==state.quote.fingerprint)return null;
   // Charge one attempt before contacting maps; invalidate the previous draft.
-  await saveCart(db,identity,{...state,delivery:null,deliveryAttempts:(state.deliveryAttempts||0)+1});
+  await saveCart(db,identity,{...state,delivery:null,deliveryAttempts:(state.deliveryAttempts||0)+1,friendlyPayment:null});
   return {scope,cartFingerprint:state.quote.fingerprint};
 }
 
 export async function finishWhatsappDeliveryQuote(db:TenantDbClient,identity:Identity,token:string,
-  expected:{scope:{fingerprint:string};cartFingerprint:string},address:DeliveryAddress,distanceMeters:number) {
+  expected:{scope:{fingerprint:string};cartFingerprint:string},address:DeliveryAddress,distanceMeters:number,friendly=false) {
   if(!Number.isSafeInteger(distanceMeters)||distanceMeters<=0||distanceMeters>9999990)return null;
   const state=await loadCart(db,identity,true);
   if(!state||!state.confirmed||state.proposal||state.token!==token||
@@ -524,7 +544,8 @@ export async function finishWhatsappDeliveryQuote(db:TenantDbClient,identity:Ide
   const draft={code,cartToken:token,cartFingerprint:state.quote.fingerprint,scopeFingerprint:scope.fingerprint,
     ciphertext,distanceMeters,feeCents:delivery.feeCents,totalCents:delivery.quote.totalCents,
     fingerprint:delivery.quote.fingerprint,expiresAtMs:Date.now()+DELIVERY_QUOTE_TTL_MS};
-  await saveCart(db,identity,{...state,delivery:draft});
+  await saveCart(db,identity,{...state,delivery:draft,friendlyMode:friendly?'DELIVERY':state.friendlyMode,friendlyPayment:null});
+  if(friendly)return ['Tudo certinho com a cotação! 🙌','🧾 *Resumo da entrega*',...delivery.descriptions,'🛵 Frete: '+money(draft.feeCents),'💰 *Total: '+money(draft.totalCents)+'*','A cotação vale por 5 minutos. '+(restaurantWhatsappAiPixEnabled()&&await whatsappPixSettingsReady(db,identity.restaurantId)?'Quer pagar por Pix ou em dinheiro?':'Quer pagar em dinheiro?'),'Diga como prefere pagar.'].join('\n\n');
   return ['Cotação de entrega para o endereço informado:',...delivery.descriptions,
     'Frete: '+money(draft.feeCents),'Total com frete: '+money(draft.totalCents),
     'Válida por 5 minutos. Para criar o pedido e pagar em dinheiro na entrega:',
@@ -561,4 +582,91 @@ export async function validateAndConsumeWhatsappDelivery(db:TenantDbClient,ident
       cents(pricing.deliveryFeeAmount)!==current.draft.feeCents)return false;
   await clearRestaurantWhatsappAiCart(db,identity);
   return true;
+}
+
+function friendlyCartError(body:string){
+  if(body===CART_STALE)return FRIENDLY_STALE;
+  if(body===CART_UNAVAILABLE)return FRIENDLY_UNAVAILABLE;
+  if(body.includes(CART_HELP))return FRIENDLY_HELP;
+  return body;
+}
+
+export type FriendlyResolution = {kind:'REPLY';body:string}|{kind:'PIX';command:NonNullable<ReturnType<typeof parseWhatsappPixCommand>>}|
+  {kind:'DELIVERY';command:NonNullable<ReturnType<typeof parseDeliveryQuoteCommand>>}|
+  {kind:'PICKUP_CASH';command:NonNullable<ReturnType<typeof parsePickupCheckoutCommand>>}|
+  {kind:'DELIVERY_CASH';command:NonNullable<ReturnType<typeof parseDeliveryFinalizeCommand>>};
+
+/** The active conversation row is held by the caller. The customer's phrase
+ * resolves only against that conversation's structured, unexpired state.
+ * Neither the model nor the user supplies a revision, tenant or DB ID. */
+export async function resolveFriendlyCart(db:TenantDbClient,identity:Identity,intent:FriendlyIntent):Promise<FriendlyResolution>{
+  const reply=(body:string):FriendlyResolution=>({kind:'REPLY',body});
+  const state=await loadCart(db,identity);
+  if(!state)return reply(FRIENDLY_STALE);
+  if(intent.kind==='HELP'||intent.kind==='STATUS')return reply(FRIENDLY_HELP);
+  let command=resolveFriendlyCartCommand(intent,state);
+  if(intent.kind==='CUSTOM'&&state.configuration){
+    command=parseCartCommand('personalizar '+state.configuration.token+' '+intent.quantity+intent.suffix);
+  }
+  if(intent.kind==='REMOVE'&&intent.name&&!state.proposal){
+    const matches:number[]=[];
+    for(let i=0;i<state.lines.length;i++){
+      const config=await getConfig(db,identity.restaurantId,state.lines[i].productId);
+      if(config&&normalizeFriendlyLabel(config.name)===intent.name)matches.push(i+1);
+    }
+    if(matches.length===1)command={kind:'REMOVE',token:state.token,line:matches[0]};
+    else return reply('Quero ter certeza de qual item você deseja retirar. 😊 Envie "ver carrinho" e indique o número do item.');
+  }
+  if(command){
+    const result=await runCart(db,identity.restaurantId,{...state,friendlyPayment:null},command,true);
+    await saveCart(db,identity,result.state);
+    return reply(friendlyCartError(result.body));
+  }
+  if(!state.confirmed||!state.quote||state.proposal)return reply(FRIENDLY_STALE);
+  if(intent.kind==='DELIVERY'||intent.kind==='PICKUP'){
+    if(intent.kind==='DELIVERY'&&!restaurantWhatsappAiDeliveryEnabled())return reply('No momento não consigo cotar delivery por aqui. Solicite um atendente.');
+    if(intent.kind==='PICKUP'&&!restaurantWhatsappAiCheckoutEnabled())return reply(FRIENDLY_PAYMENT_HELP);
+    await saveCart(db,identity,{...state,friendlyMode:intent.kind,delivery:null,friendlyPayment:null});
+    return reply(intent.kind==='DELIVERY'?FRIENDLY_ADDRESS:'Combinado! 🛍️ Retirada no restaurante. '+(restaurantWhatsappAiPixEnabled()&&await whatsappPixSettingsReady(db,identity.restaurantId)?'Quer pagar por Pix ou em dinheiro?':'Quer pagar em dinheiro?'));
+  }
+  if(intent.kind==='ADDRESS'){
+    if(state.friendlyMode!=='DELIVERY'||!restaurantWhatsappAiDeliveryEnabled())return reply(FRIENDLY_ADDRESS);
+    const parsed=parseDeliveryQuoteCommand('entrega '+state.token+' | '+intent.fields.join(' | '));
+    return parsed?{kind:'DELIVERY',command:parsed}:reply(FRIENDLY_ADDRESS);
+  }
+  if(intent.kind==='PIX'||intent.kind==='CASH'){
+    if(!restaurantWhatsappAiCheckoutEnabled()||(intent.kind==='PIX'&&(!restaurantWhatsappAiPixEnabled()||!await whatsappPixSettingsReady(db,identity.restaurantId))))return reply('Essa forma de pagamento está indisponível por aqui no momento. Solicite um atendente. 😊');
+    const mode=state.friendlyMode;
+    if(!mode)return reply('Você prefere receber em casa 🛵 ou retirar no restaurante 🛍️? Responda "quero entrega" ou "vou retirar".');
+    const draft=mode==='DELIVERY'?state.delivery:null;
+    if(mode==='DELIVERY'&&(!draft||draft.expiresAtMs<=Date.now()))return reply(FRIENDLY_ADDRESS);
+    const amountCents=draft?.totalCents??state.quote.totalCents;
+    if(amountCents<=0)return reply(FRIENDLY_UNAVAILABLE);
+    // Snapshot only, no personal fields, payment or side effects yet.
+    const payment={mode,method:intent.kind,cartToken:state.token,deliveryCode:draft?.code??null,amountCents,
+      expiresAtMs:Math.min(Date.now()+5*60_000,draft?.expiresAtMs??Number.MAX_SAFE_INTEGER)};
+    await saveCart(db,identity,{...state,friendlyPayment:payment});
+    return reply(friendlyPaymentPrompt(mode,intent.kind,amountCents));
+  }
+  if(intent.kind==='FINALIZE'){
+    if(!restaurantWhatsappAiCheckoutEnabled()||(intent.method==='PIX'&&(!restaurantWhatsappAiPixEnabled()||!await whatsappPixSettingsReady(db,identity.restaurantId))))return reply(FRIENDLY_PAYMENT_HELP);
+    const pending=state.friendlyPayment;
+    if(!pending||pending.expiresAtMs<=Date.now()||pending.cartToken!==state.token||pending.mode!==intent.mode||
+        pending.method!==intent.method||pending.amountCents!==intent.amountCents||state.friendlyMode!==intent.mode)return reply(FRIENDLY_PAYMENT_HELP);
+    const draft=intent.mode==='DELIVERY'?state.delivery:null;
+    if(intent.mode==='DELIVERY'&&(!draft||draft.code!==pending.deliveryCode||draft.expiresAtMs<=Date.now()))return reply(FRIENDLY_ADDRESS);
+    if((draft?.totalCents??state.quote.totalCents)!==pending.amountCents)return reply(FRIENDLY_STALE);
+    const value='finalizar '+(draft?'entrega ':'')+state.token+(draft?' '+draft.code:'')+' '+(intent.method==='PIX'?'pix':'dinheiro')+' '+intent.name;
+    if(intent.method==='PIX'){
+      const parsed=parseWhatsappPixCommand(value);
+      return parsed?{kind:'PIX',command:parsed}:reply(FRIENDLY_PAYMENT_HELP);
+    }
+    if(draft){
+      const parsed=parseDeliveryFinalizeCommand(value);
+      return parsed?{kind:'DELIVERY_CASH',command:parsed}:reply(FRIENDLY_PAYMENT_HELP);
+    }
+    const parsed=parsePickupCheckoutCommand(value);
+    return parsed?{kind:'PICKUP_CASH',command:parsed}:reply(FRIENDLY_PAYMENT_HELP);
+  }
+  return reply(FRIENDLY_HELP);
 }

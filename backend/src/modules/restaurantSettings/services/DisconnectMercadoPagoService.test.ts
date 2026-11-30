@@ -43,6 +43,7 @@ test('remove somente credenciais Mercado Pago e desativa métodos que dependem d
     mercadoPagoRefreshToken: null,
     mercadoPagoTokenExpiresAt: null,
     mercadoPagoPublicKey: null,
+    mercadoPagoConnectionId: null,
     acceptsPix: false,
     acceptsCard: false,
   });

@@ -58,6 +58,7 @@ export const TENANT_RLS_TABLES = [
   'RestaurantWhatsappAiInbound',
   'RestaurantWhatsappAiReservation',
   'RestaurantWhatsappAiTenantBudget',
+  'RestaurantWhatsappAiTransport',
   'TableAccessRequest',
   'TableParticipantState',
   'TableReservation',

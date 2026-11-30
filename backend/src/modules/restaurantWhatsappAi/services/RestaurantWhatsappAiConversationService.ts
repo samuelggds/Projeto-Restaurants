@@ -1,4 +1,9 @@
+import { whatsappAiMayRespond } from '../domain/restaurantWhatsappAiPreferences.js';
 import { createHash } from 'node:crypto';
+import { parseFriendlyIntent, restaurantWhatsappAiFriendlyEnabled, friendlyGreeting, friendlyFinancialReply, friendlyMenuLink,
+  FRIENDLY_STALE, FRIENDLY_PAYMENT_HELP, FRIENDLY_ADDRESS } from '../domain/restaurantWhatsappAiFriendlyPolicy.js';
+import { resolveFriendlyCart, type FriendlyResolution } from './RestaurantWhatsappAiCartService.js';
+import { safeRestaurantWhatsappMenuName } from '../domain/restaurantWhatsappAiPolicy.js';
 import { parseWhatsappPixCommand, restaurantWhatsappAiPixEnabled, WHATSAPP_PIX_HELP, WHATSAPP_PIX_DISABLED, WHATSAPP_PIX_UNAVAILABLE, WHATSAPP_PIX_PENDING_REVIEW } from '../domain/restaurantWhatsappAiPixPolicy.js';
 import { whatsappPixSettingsReady, hasUnresolvedWhatsappPix, registerWhatsappPixAttempt, findWhatsappPixOrder, claimWhatsappPixDispatch, dispatchWhatsappPix, consultWhatsappPix } from './RestaurantWhatsappAiPixService.js';
 import { getDeliveryRoutingProvider } from '../../orders/services/GetDeliveryRoutingProvider.js';
@@ -45,9 +50,15 @@ async function connectionStillActive(db: TenantDbClient, restaurantId: number, i
     WHERE c."restaurantId" = ${restaurantId} AND c."externalInstanceId" = ${input.instanceName}
       AND c."webhookSecretHash" = ${hash} AND c."provider" = 'EVOLUTION'
       AND c."status" = 'CONNECTED' AND r."active" = true AND s."whatsappEnabled" = true
+      AND s."whatsappAiEnabled" = true
     FOR SHARE OF c, r, s
   `;
-  return rows.length === 1;
+  if (rows.length !== 1) return false;
+  const settings = await db.restaurantSettings.findUnique({
+    where: { restaurantId },
+    select: { whatsappAiEnabled: true, whatsappAiBusinessHoursOnly: true, isOpenForOrders: true, businessHours: true, timezone: true },
+  });
+  return settings !== null && whatsappAiMayRespond(settings);
 }
 
 async function lockSession(db: TenantDbClient, identity: Identity) {
@@ -145,16 +156,88 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
   const canUseAudio = async () => inbound.kind === 'AUDIO' && restaurantWhatsappAudioEnabled() &&
     await withActiveClaim(async (_db, session) => session.audioConsented && session.phase !== 'HUMAN_HANDOFF') === true;
   let preparedCatalog: Awaited<ReturnType<typeof prepareRestaurantWhatsappAiCatalog>> = null;
-  return {
+  // Private, per-inbound capability. A natural-language checkout command
+  // can only be synthesized from the authenticated customer's exact text and
+  // the locked current cart/payment snapshot, never from model output.
+  let friendlyResolution: FriendlyResolution | null = null;
+  const capability = {
     status: 'CLAIMED' as const,
     phase: result.phase,
     kind: inbound.kind,
     // Functions keep ephemeral text and tenant credentials out of serializable state.
     readText: () => inbound.text,
-    async checkoutPix() {
+    async friendlyGreeting():Promise<string> {
+      const restaurant=await withActiveClaim(async(db,session)=>{
+        if(session.phase==='HUMAN_HANDOFF')return null;
+        return db.restaurant.findUnique({where:{id:restaurantId},select:{name:true,slug:true}});
+      });
+      const name=safeRestaurantWhatsappMenuName(restaurant?.name);
+      return friendlyGreeting(name?.replace(/[*_~]/gu,'')||null,restaurant?.slug);
+    },
+    async respondFriendly(text:unknown):Promise<string|null>{
+      if(!restaurantWhatsappAiFriendlyEnabled())return null;
+      const customerText=inbound.kind==='TEXT'?inbound.text:text;
+      const intent=parseFriendlyIntent(customerText);
+      if(!intent)return null;
+      // Text-only for address and financial authorization. Audio is already
+      // consented and settled by the interpreter, but cannot grant payment.
+      if(inbound.kind==='AUDIO'&&(intent.kind==='ADDRESS'||intent.kind==='FINALIZE'||intent.kind==='STATUS'))
+        return intent.kind==='ADDRESS'?FRIENDLY_ADDRESS:'😊 Para conferir ou finalizar seu pagamento com segurança, envie uma mensagem de texto.';
+      if(intent.kind==='STATUS'){
+        if(!restaurantWhatsappAiPixEnabled())return 'A consulta automática de Pix está indisponível agora. Solicite um atendente. 😊';
+        const actor=pickupCheckoutKeys(conversationKey,'status').actor;
+        const orders=await withActiveClaim(async(db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF')return [];
+          return db.order.findMany({where:{restaurantId,creationActor:actor,creationRequestKey:{not:null},
+            whatsappPixCheckout:true,paymentMethod:PaymentMethod.PIX,payOnDelivery:false,
+            createdAt:{gte:new Date(Date.now()-24*60*60_000)}},
+            select:{id:true,creationRequestKey:true},orderBy:{id:'desc'},take:2});
+        });
+        if(!orders||orders.length!==1||!orders[0].creationRequestKey)
+          return 'Não consegui identificar um único Pix para conferir. 😊 Solicite um atendente para localizar seu pedido. Não faça outro pagamento.';
+        const body=await consultWhatsappPix({restaurantId,orderId:orders[0].id,keys:{actor,key:orders[0].creationRequestKey}});
+        return friendlyFinancialReply(body);
+      }
+      const resolved=await withActiveClaim(async(db,session)=>{
+        if(session.phase==='HUMAN_HANDOFF')return null;
+        if(inbound.kind==='AUDIO'){
+          if(!restaurantWhatsappAudioEnabled()||!session.audioConsented)return null;
+          const [audio]=await db.$queryRaw<Array<{status:string}>>`
+            SELECT "status" FROM "RestaurantWhatsappAiReservation"
+            WHERE "restaurantId"=${restaurantId} AND "eventKey"=${audioIdentity.eventKey}
+          `;
+          if(audio?.status!=='SETTLED')return null;
+        }
+        return resolveFriendlyCart(db,identity,intent);
+      });
+      if(!resolved)return FRIENDLY_STALE;
+      if(resolved.kind==='REPLY'){
+        if(intent.kind!=='MENU')return resolved.body;
+        const restaurant=await withActiveClaim(async(db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF')return null;
+          return db.restaurant.findUnique({where:{id:restaurantId},select:{slug:true}});
+        });
+        return friendlyMenuLink(restaurant?.slug)+'\n\n'+resolved.body;
+      }
+      if(inbound.kind!=='TEXT')return FRIENDLY_PAYMENT_HELP;
+      friendlyResolution=resolved;
+      try{
+        let body:string;
+        switch(resolved.kind){
+          case 'PIX':body=await capability.checkoutPix();break;
+          case 'DELIVERY':body=await capability.quoteDelivery();break;
+          case 'PICKUP_CASH':body=await capability.checkoutPickup();break;
+          case 'DELIVERY_CASH':body=await capability.checkoutDelivery();break;
+        }
+        if(body===WHATSAPP_PIX_HELP||body===PICKUP_CHECKOUT_HELP||body===DELIVERY_FINALIZE_HELP)return FRIENDLY_PAYMENT_HELP;
+        if(body===DELIVERY_HELP)return FRIENDLY_ADDRESS;
+        return friendlyFinancialReply(body);
+      }finally{friendlyResolution=null;}
+    },
+    async checkoutPix():Promise<string> {
       if(!restaurantWhatsappAiPixEnabled())return WHATSAPP_PIX_DISABLED;
       if(inbound.kind!=='TEXT'||result.phase==='HUMAN_HANDOFF')return WHATSAPP_PIX_HELP;
-      const command=parseWhatsappPixCommand(inbound.text);
+      const command=friendlyResolution?.kind==='PIX'?friendlyResolution.command:parseWhatsappPixCommand(inbound.text);
       if(!command)return WHATSAPP_PIX_HELP;
       const keys=pickupCheckoutKeys(conversationKey,command.token);
       try {
@@ -210,10 +293,10 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
         return claimed?dispatchWhatsappPix(paymentIdentity,claimed,command.name):WHATSAPP_PIX_PENDING_REVIEW;
       }catch{return WHATSAPP_PIX_PENDING_REVIEW;}
     },
-    async quoteDelivery() {
+    async quoteDelivery():Promise<string> {
       if (!restaurantWhatsappAiDeliveryEnabled()) return DELIVERY_DISABLED;
       if (inbound.kind !== 'TEXT' || result.phase === 'HUMAN_HANDOFF') return DELIVERY_HELP;
-      const command=parseDeliveryQuoteCommand(inbound.text);
+      const command=friendlyResolution?.kind==='DELIVERY'?friendlyResolution.command:parseDeliveryQuoteCommand(inbound.text);
       if(!command)return DELIVERY_HELP;
       try {
         const prepared=await withActiveClaim(async (db,session)=>{
@@ -230,15 +313,15 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
         if(distance===null||!Number.isSafeInteger(distance)||distance<=0)return DELIVERY_UNAVAILABLE;
         const reply=await withActiveClaim(async(db,session)=>{
           if(session.phase==='HUMAN_HANDOFF')return null;
-          return finishWhatsappDeliveryQuote(db,identity,command.token,prepared,command.address,distance);
+          return finishWhatsappDeliveryQuote(db,identity,command.token,prepared,command.address,distance,friendlyResolution?.kind==='DELIVERY');
         });
         return reply||DELIVERY_UNAVAILABLE;
       }catch{return DELIVERY_UNAVAILABLE;}
     },
-    async checkoutDelivery() {
+    async checkoutDelivery():Promise<string> {
       if (!restaurantWhatsappAiDeliveryEnabled()) return DELIVERY_DISABLED;
       if(inbound.kind!=='TEXT'||result.phase==='HUMAN_HANDOFF')return DELIVERY_FINALIZE_HELP;
-      const command=parseDeliveryFinalizeCommand(inbound.text);
+      const command=friendlyResolution?.kind==='DELIVERY_CASH'?friendlyResolution.command:parseDeliveryFinalizeCommand(inbound.text);
       if(!command)return DELIVERY_FINALIZE_HELP;
       // Same idempotency namespace as pickup: one order per confirmed cart,
       // regardless of whether the customer later attempts another modality.
@@ -274,10 +357,10 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
           '. Pagamento em dinheiro na entrega. Nenhum pagamento foi confirmado. Para alterar o pedido, solicite um atendente.';
       }catch{return PICKUP_CHECKOUT_FAILED;}
     },
-    async checkoutPickup() {
+    async checkoutPickup():Promise<string> {
       if (!restaurantWhatsappAiCheckoutEnabled()) return PICKUP_CHECKOUT_DISABLED;
       if (inbound.kind !== 'TEXT' || result.phase === 'HUMAN_HANDOFF') return PICKUP_CHECKOUT_HELP;
-      const command = parsePickupCheckoutCommand(inbound.text);
+      const command = friendlyResolution?.kind==='PICKUP_CASH'?friendlyResolution.command:parsePickupCheckoutCommand(inbound.text);
       if (!command) return PICKUP_CHECKOUT_HELP;
       const keys = pickupCheckoutKeys(conversationKey, command.token);
       const prepared = await withActiveClaim(async (db, session) => {
@@ -349,7 +432,7 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
         `;
         if (settled?.status !== 'SETTLED') return null;
         const lines = await makeRestaurantWhatsappAiSimpleLines(db,restaurantId,entries);
-        return lines ? applyRestaurantWhatsappAiCart(db,identity,{kind:'PROPOSE',lines}) : null;
+        return lines ? applyRestaurantWhatsappAiCart(db,identity,{kind:'PROPOSE',lines},restaurantWhatsappAiFriendlyEnabled()) : null;
       });
     },
     async prepareCatalog() {
@@ -451,4 +534,5 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
       });
     },
   };
+  return capability;
 }

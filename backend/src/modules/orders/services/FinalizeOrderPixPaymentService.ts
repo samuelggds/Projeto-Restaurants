@@ -12,7 +12,9 @@ import {
   emitWaiterTableOrderEvent,
 } from '../utils/waiterOrderRealtime.js';
 import { safeErrorSummary } from '../../../services/telemetrySanitizer.js';
-import { setTenantDbContext } from '../../../database/tenantDbContext.js';
+import { setTenantDbContext, withTenantDbContext, type TenantDbClient } from '../../../database/tenantDbContext.js';
+import { mercadoPagoConnectionFingerprint } from '../../restaurantSettings/services/RestaurantPaymentCredentialsService.js';
+import { OrderPaymentAttemptStatus } from '@prisma/client';
 import {
   releaseTableOrderingInTransaction,
   publishTableOrderingRelease,
@@ -31,6 +33,18 @@ type FinalizeOrderPixPaymentPayload = {
   allowMissingOrder?: boolean;
   providerTimeoutMs?: number;
 };
+
+async function readWhatsappPixLink(db:TenantDbClient,order:{id:number;restaurantId:number;creationRequestKey:string|null;pixPaymentId:string|null},paymentId:string){
+  if(!order.creationRequestKey||order.pixPaymentId!==paymentId)return null;
+  const attempt=await db.orderPaymentAttempt.findFirst({where:{restaurantId:order.restaurantId,orderId:order.id,
+    method:'PIX',provider:'MERCADO_PAGO',providerStatus:'whatsapp_pix_linked',providerPaymentId:paymentId,idempotencyKey:order.creationRequestKey}});
+  const settings=await db.restaurantSettings.findUnique({where:{restaurantId:order.restaurantId},select:{
+    mercadoPagoConnectionId:true,mercadoPagoPublicKey:true,mercadoPagoAccessToken:true,pixProvider:true,
+  }});
+  if(!attempt?.whatsappPixAccountFingerprint||settings?.pixProvider!=='MERCADO_PAGO'||!settings.mercadoPagoAccessToken||
+      mercadoPagoConnectionFingerprint(settings)!==attempt.whatsappPixAccountFingerprint)return null;
+  return attempt;
+}
 
 class FinalizeOrderPixPaymentService {
   async syncDeliveryPayment(order: { id: number; restaurantId: number; payOnDelivery?: boolean }) {
@@ -78,6 +92,9 @@ class FinalizeOrderPixPaymentService {
       throw new Error('Este pagamento PIX não pertence ao restaurante do pedido.');
     }
 
+    const whatsappLink=order.whatsappPixCheckout
+      ?await withTenantDbContext(order.restaurantId,db=>readWhatsappPixLink(db,order,normalizedPaymentId)):null;
+    if(order.whatsappPixCheckout&&!whatsappLink)throw new Error('A cobrança Pix precisa ser conciliada com a conexão original.');
     await orderPixPaymentService.ensurePaymentApproved({
       paymentId: normalizedPaymentId,
       restaurantId: order.restaurantId,
@@ -85,6 +102,7 @@ class FinalizeOrderPixPaymentService {
       expectedAmount: Number(order.total),
       expectedCurrency: 'BRL',
       timeoutMs: providerTimeoutMs,
+      ...(whatsappLink?.whatsappPixAccountFingerprint?{expectedMercadoPagoConnection:whatsappLink.whatsappPixAccountFingerprint}:{}),
     });
 
     const storedPaymentId = String(order.pixPaymentId || '').trim();
@@ -95,6 +113,7 @@ class FinalizeOrderPixPaymentService {
     }
 
     if (String(order.status) === 'CANCELADO' && order.paid !== true) {
+      if(order.whatsappPixCheckout)throw new Error('Pix tardio do WhatsApp requer conciliação financeira pela conta original.');
       await reconcileLateCancelledPaymentService.execute({
         orderId: order.id,
         restaurantId: order.restaurantId,
@@ -105,7 +124,7 @@ class FinalizeOrderPixPaymentService {
     }
 
     if (
-      order.type === 'RETIRADA' &&
+      !order.whatsappPixCheckout && order.type === 'RETIRADA' &&
       (order.paymentMethod === null || order.paymentMethod === 'PIX')
     ) {
       const pickupOrder = await pickupPaymentService.confirmApprovedPix(
@@ -134,6 +153,16 @@ class FinalizeOrderPixPaymentService {
         `;
         if (locked[0]?.paid === true)
           return orderRepository.findById(order.id, order.restaurantId, tx);
+        if(whatsappLink){
+          const latest=await tx.order.findFirst({where:{id:order.id,restaurantId:order.restaurantId,paid:false,status:'PENDENTE'}});
+          const link=latest&&await readWhatsappPixLink(tx,latest,normalizedPaymentId);
+          if(!link||link.id!==whatsappLink.id||link.status!==OrderPaymentAttemptStatus.PROCESSING||
+            link.whatsappPixAccountFingerprint!==whatsappLink.whatsappPixAccountFingerprint)
+            throw new Error('A tentativa de pagamento foi alterada.');
+          const updated=await tx.orderPaymentAttempt.updateMany({where:{id:link.id,restaurantId:order.restaurantId,
+            status:OrderPaymentAttemptStatus.PROCESSING},data:{status:OrderPaymentAttemptStatus.APPROVED,finalizedAt:new Date()}});
+          if(updated.count!==1)throw new Error('A tentativa de pagamento foi alterada.');
+        }
         await orderRepository.claimPixPaymentId(
           order.id,
           order.restaurantId,
@@ -169,6 +198,7 @@ class FinalizeOrderPixPaymentService {
     } catch (error) {
       const latest = await orderRepository.findById(order.id, order.restaurantId);
       if (latest?.status === 'CANCELADO' && latest.paid !== true) {
+        if(latest.whatsappPixCheckout)throw error;
         await reconcileLateCancelledPaymentService.execute({
           orderId: latest.id,
           restaurantId: latest.restaurantId,

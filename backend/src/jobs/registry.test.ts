@@ -5,9 +5,9 @@ import { createJobDefinitions } from './registry.js';
 
 test('registro possui chaves únicas e agendas válidas', () => {
   const jobs = createJobDefinitions({});
-  assert.equal(jobs.length, 18);
+  assert.equal(jobs.length, 20);
   assert.equal(new Set(jobs.map((job) => job.key)).size, jobs.length);
-  assert.equal(jobs.filter((job) => job.runtime === 'worker').length, 16);
+  assert.equal(jobs.filter((job) => job.runtime === 'worker').length, 18);
   assert.deepEqual(
     jobs.filter((job) => job.runtime === 'api').map((job) => job.key),
     ['table-reservations.no-show-expiration', 'table-account.payment-expiration'],
@@ -25,6 +25,11 @@ test('registro possui chaves únicas e agendas válidas', () => {
   assert.ok(pixReconciliation);
   assert.equal(pixReconciliation.runtime, 'worker');
   assert.deepEqual(pixReconciliation.schedule, { kind: 'interval', intervalMs: 60_000 });
+
+  const whatsappPix = jobs.find((job) => job.key === 'orders.whatsapp-pix-reconciliation');
+  assert.ok(whatsappPix);
+  assert.equal(whatsappPix.runtime,'worker');
+  assert.deepEqual(whatsappPix.schedule,{kind:'interval',intervalMs:60_000});
 
   const aiImageBatch = jobs.find((job) => job.key === 'ai.product-image-batches');
   assert.ok(aiImageBatch);

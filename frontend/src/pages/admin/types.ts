@@ -319,6 +319,10 @@ export type AdminSettings = {
   whatsappDisplayName: string;
   whatsappDefaultMessage: string;
   whatsappEnabled: boolean;
+  whatsappAiEnabled: boolean;
+  whatsappAiTypingEnabled: boolean;
+  whatsappAiMinDelaySeconds: number;
+  whatsappAiBusinessHoursOnly: boolean;
   receiveOrdersOnWhatsapp: boolean;
   receiveStatusNotifications: boolean;
   instagram: string;

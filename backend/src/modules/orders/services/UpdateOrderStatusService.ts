@@ -215,6 +215,7 @@ class UpdateOrderStatusService {
 
     let updatedOrder;
     if (status === OrderStatus.CANCELADO) {
+      if(order.whatsappPixCheckout)throw new Error('Concilie o Pix original antes de cancelar este pedido.');
       updatedOrder = await prisma.$transaction(async (tx) => {
         const cancelledOrder = await orderRepository.updateStatusIfCurrent(
           orderId,

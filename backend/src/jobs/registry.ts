@@ -1,9 +1,11 @@
+import { drainRestaurantWhatsappAiTransport } from '../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiTransportService.js';
 import billingJob from '../modules/billing/jobs/BillingJob.js';
 import auditRetentionJob from '../modules/audit/jobs/AuditRetentionJob.js';
 import reconcileMercadoPagoInvoicesService from '../modules/billing/services/ReconcileMercadoPagoInvoicesService.js';
 import reconcileRecurringCardBillingService from '../modules/billing/services/ReconcileRecurringCardBillingService.js';
 import loyaltyRedemptionExpirationJob from '../modules/coupon/jobs/LoyaltyRedemptionExpirationJob.js';
 import deliveryLocationCleanupJob from '../modules/orders/jobs/DeliveryLocationCleanupJob.js';
+import { reconcileWhatsappPixBatch } from '../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiPixReconciliationService.js';
 import orderPixPaymentExpirationJob from '../modules/orders/jobs/OrderPixPaymentExpirationJob.js';
 import orderPendingPixPaymentReconciliationJob from '../modules/orders/jobs/OrderPendingPixPaymentReconciliationJob.js';
 import orderCapacityQueueJob from '../modules/orders/jobs/OrderCapacityQueueJob.js';
@@ -116,6 +118,17 @@ export function createJobDefinitions(env: Environment = process.env): JobDefinit
       execute: () => drainNotificationOutbox(),
     },
     {
+      key: 'restaurant-whatsapp-ai.transport',
+      description: 'Recebimento e resposta isolada da IA de WhatsApp',
+      runtime: 'worker',
+      schedule: { kind: 'interval', intervalMs: 10_000 },
+      leaseDurationMs: 240_000,
+      successCooldownMs: 5_000,
+      failureBackoffMs: 10_000,
+      runOnStart: true,
+      execute: () => drainRestaurantWhatsappAiTransport(),
+    },
+    {
       key: 'ai.product-image-batches',
       description: 'Processamento persistente e recuperável de imagens de produtos por IA',
       runtime: 'worker',
@@ -222,6 +235,16 @@ export function createJobDefinitions(env: Environment = process.env): JobDefinit
       failureBackoffMs: 30_000,
       runOnStart: true,
       execute: () => orderPendingPixPaymentReconciliationJob.execute(),
+    },
+    {
+      key: 'orders.whatsapp-pix-reconciliation',
+      description: 'Conciliação segura de tentativas Pix do WhatsApp',
+      runtime: 'worker',
+      schedule: { kind: 'interval', intervalMs: 60_000 },
+      leaseDurationMs: 120_000,
+      successCooldownMs: 50_000,
+      failureBackoffMs: 30_000,
+      execute: () => reconcileWhatsappPixBatch(),
     },
     {
       key: 'orders.pix-payment-expiration',

@@ -39,7 +39,7 @@ describe('WhatsAppSettings', () => {
     expect(markup).not.toContain('https://example.test/stale.png');
   });
 
-  it('organiza somente o conteúdo do WhatsApp em três passos e prévia do fluxo real', () => {
+  it('organiza as configurações do WhatsApp, assistente de IA e prévia do fluxo real', () => {
     const markup = renderToStaticMarkup(
       <WhatsAppSettings
         settings={{
@@ -67,7 +67,13 @@ describe('WhatsAppSettings', () => {
     expect(markup).toContain('Pagamento confirmado');
     expect(markup).toContain('Saiu para entrega');
     expect(markup).toContain('Entregue / cancelado');
-    expect(markup.match(/role="switch"/g)).toHaveLength(2);
+    expect(markup).toContain('Assistente de WhatsApp');
+    expect(markup.match(/role="switch"/g)).toHaveLength(4);
+    for (const name of ['whatsappEnabled', 'receiveStatusNotifications', 'whatsappAiEnabled', 'whatsappAiTypingEnabled']) {
+      const control = markup.match(new RegExp('<input[^>]*name="' + name + '"[^>]*>'))?.[0];
+      expect(control).toContain('role="switch"');
+      expect(control).toContain('checked=""');
+    }
     expect(markup).not.toContain('EM PREPARAÇÃO');
   });
 
@@ -98,6 +104,41 @@ describe('WhatsAppSettings', () => {
 
     const statusSwitch = markup.match(/<input[^>]*name="receiveStatusNotifications"[^>]*>/)?.[0];
     expect(statusSwitch).toContain('disabled=""');
+  });
+
+  it('permite desativar a IA sem desligar o canal e bloqueia as preferências dependentes', () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const update = vi.fn();
+    const settings = { ...adminMockSettings, whatsappEnabled: true, whatsapp: '5511999990000' };
+
+    act(() => {
+      root.render(<WhatsAppSettings settings={settings} update={update} />);
+    });
+
+    const automatic = container.querySelector<HTMLInputElement>('[name="whatsappAiEnabled"]')!;
+    const typing = container.querySelector<HTMLInputElement>('[name="whatsappAiTypingEnabled"]')!;
+    expect(automatic.checked).toBe(true);
+    expect(typing.checked).toBe(true);
+    expect(typing.disabled).toBe(false);
+    act(() => typing.click());
+    expect(update).toHaveBeenCalledWith('whatsappAiTypingEnabled', false);
+    act(() => automatic.click());
+    expect(update).toHaveBeenCalledWith('whatsappAiEnabled', false);
+    expect(update).not.toHaveBeenCalledWith('whatsappEnabled', false);
+
+    act(() => {
+      root.render(<WhatsAppSettings settings={{ ...settings, whatsappAiEnabled: false }} update={update} />);
+    });
+
+    expect(container.querySelector<HTMLInputElement>('[name="whatsappAiEnabled"]')?.checked).toBe(false);
+    expect(container.querySelector<HTMLInputElement>('[name="whatsappAiTypingEnabled"]')?.disabled).toBe(true);
+    expect(container.querySelector<HTMLInputElement>('input[type="range"]')?.disabled).toBe(true);
+    expect(container.querySelector<HTMLFieldSetElement>('.ai-hours')?.disabled).toBe(true);
+    expect(container.querySelector<HTMLInputElement>('[name="whatsappEnabled"]')?.checked).toBe(true);
+    act(() => container.querySelector<HTMLInputElement>('[name="whatsappAiEnabled"]')!.click());
+    expect(update).toHaveBeenCalledWith('whatsappAiEnabled', true);
+    act(() => root.unmount());
   });
 
   it('valida o número comercial quando o canal estiver ativo', () => {
