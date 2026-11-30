@@ -10,8 +10,9 @@ vi.mock('../../../Services/superAdminService', () => ({ default: api }));
 const item = {
   id: 'application-1', restaurantName: 'Pizzaria da Vila', ownerName: 'Maria', email: 'maria@example.test',
   category: 'PIZZARIA', whatsapp: '11999999999', status: 'PENDING', plan: 'PREMIUM', monthlyFee: '86.75',
-  paidAt: '2026-11-18T10:00:00Z', decidedAt: null, rejectionReason: null, refundStatus: null,
+  trialDays: 15, paidAt: null, decidedAt: null, rejectionReason: null, refundStatus: null,
 };
+const prepaid = { ...item, trialDays: null, paidAt: '2026-11-18T10:00:00Z' };
 const page = { requests: [item], nextCursor: null };
 
 describe('fila de abertura de restaurantes', () => {
@@ -33,10 +34,11 @@ describe('fila de abertura de restaurantes', () => {
     return result;
   }
 
-  it('mostra valor e data do pagamento e envia apenas uma aprovação', async () => {
+  it('mostra o teste gratuito em dias úteis e envia apenas uma aprovação', async () => {
     await render();
     expect(api.listSignupRequests).toHaveBeenCalledWith('PENDING', undefined, expect.any(AbortSignal));
-    expect(container.textContent).toContain('Primeira mensalidade paga em');
+    expect(container.textContent).toContain('Teste gratuito de 15 dias úteis a partir da aprovação');
+    expect(container.textContent).not.toContain('Primeira mensalidade paga');
     expect(container.textContent).toContain('86,75');
     api.listSignupRequests.mockResolvedValueOnce({ requests: [], nextCursor: null });
     const approve = button('Aprovar abertura');
@@ -47,11 +49,11 @@ describe('fila de abertura de restaurantes', () => {
     expect(container.querySelector('article')).toBeNull();
   });
 
-  it('exige um motivo antes de encaminhar a recusa e o estorno', async () => {
+  it('exige um motivo para recusar o teste, sem oferecer estorno', async () => {
     await render();
     await act(async () => button('Recusar').click());
     expect(button('Confirmar recusa').disabled).toBe(true);
-    expect(container.textContent).toContain('devolução integral');
+    expect(container.textContent).not.toContain('devolução integral');
     await act(async () => button('Voltar').click());
     expect(api.decideSignup).not.toHaveBeenCalled();
     await act(async () => button('Recusar').click());
@@ -63,13 +65,23 @@ describe('fila de abertura de restaurantes', () => {
     expect(button('Confirmar recusa').disabled).toBe(false);
     await act(async () => button('Confirmar recusa').click());
     expect(api.decideSignup).toHaveBeenCalledWith(item.id, { decision: 'REJECTED', reason: 'Dados incompletos' });
-    expect(container.textContent).toContain('Estorno encaminhado');
+    expect(container.textContent).toContain('Solicitação de teste recusada');
+    expect(container.textContent).not.toContain('Estorno encaminhado');
+  });
+
+  it('informa pagamento e devolução integral para pedidos anteriores que já pagaram', async () => {
+    api.listSignupRequests.mockResolvedValue({requests: [prepaid], nextCursor: null});
+    await render();
+    expect(container.textContent).toContain('Primeira mensalidade paga em');
+    expect(container.textContent).not.toContain('Teste gratuito');
+    await act(async () => button('Recusar').click());
+    expect(container.textContent).toContain('devolução integral');
   });
 
   it('encerra a consulta anterior e reenvia apenas o estorno que falhou', async () => {
     await render();
     const firstSignal = api.listSignupRequests.mock.calls[0][2] as AbortSignal;
-    api.listSignupRequests.mockResolvedValue({requests: [{ ...item, status: 'REJECTED', refundStatus: 'FAILED' }], nextCursor: null});
+    api.listSignupRequests.mockResolvedValue({requests: [{ ...prepaid, status: 'REJECTED', refundStatus: 'FAILED' }], nextCursor: null});
     const select = container.querySelector('select')!;
     await act(async () => {
       select.value = 'REJECTED'; select.dispatchEvent(new Event('change', { bubbles: true }));
@@ -77,7 +89,7 @@ describe('fila de abertura de restaurantes', () => {
     expect(firstSignal.aborted).toBe(true);
     expect(container.textContent).not.toContain('Aprovar abertura');
     expect(container.textContent).toContain('Falha no estorno');
-    api.listSignupRequests.mockResolvedValue({requests: [{ ...item, status: 'REJECTED', refundStatus: 'REFUNDED' }], nextCursor: null});
+    api.listSignupRequests.mockResolvedValue({requests: [{ ...prepaid, status: 'REJECTED', refundStatus: 'REFUNDED' }], nextCursor: null});
     await act(async () => button('Tentar estorno novamente').click());
     expect(api.retrySignupRefund).toHaveBeenCalledWith(item.id);
     expect(container.textContent).toContain('Valor estornado');

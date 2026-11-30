@@ -16,6 +16,7 @@ import { drainCommercialWhatsapp } from '../modules/salesLeads/services/Commerci
 import { drainAiImageJobs } from '../modules/aiSupport/services/AiImageBatchJobService.js';
 import { cleanExpiredTrialMenuImages } from '../modules/restaurants/services/trialSignupMenuStore.js';
 import { drainSignupRefunds } from '../modules/restaurants/services/signupPaymentService.js';
+import { queueDueInvoiceWhatsapp } from '../modules/restaurants/services/ownerWhatsappNotifications.js';
 
 type Environment = Record<string, string | undefined>;
 
@@ -48,6 +49,17 @@ export function createJobDefinitions(env: Environment = process.env): JobDefinit
   );
 
   return [
+    {
+      key: 'billing.owner-whatsapp-reminders',
+      description: 'Avisos de vencimento para proprietários que autorizaram WhatsApp',
+      runtime: 'worker',
+      schedule: { kind: 'interval', intervalMs: 5 * 60_000 },
+      leaseDurationMs: 120_000,
+      successCooldownMs: 4 * 60_000,
+      failureBackoffMs: 60_000,
+      runOnStart: true,
+      execute: queueDueInvoiceWhatsapp,
+    },
     {
       key: 'restaurant-signup.refunds',
       description: 'Reembolso da primeira mensalidade em solicitações recusadas',

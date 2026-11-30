@@ -8,7 +8,7 @@ export function RestaurantTrialLink({ slug }: { slug: DemoSlug }) {
     <div className="gx-store-trial">
       <span>Demonstração da GastroNexa</span>
       <a href={`${RESTAURANT_TRIAL_PATH}?modelo=${demoStores[slug].model}`}>
-        Cadastrar meu restaurante <ArrowUpRight size={17} aria-hidden="true" />
+        Solicitar teste grátis <ArrowUpRight size={17} aria-hidden="true" />
       </a>
     </div>
   );

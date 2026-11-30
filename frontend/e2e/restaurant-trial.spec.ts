@@ -1,29 +1,27 @@
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
 
-test('escolhe plano, paga a primeira mensalidade, solicita a abertura e recebe acesso após aprovação', async ({
+test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a aprovação', async ({
   page,
 }) => {
   const email = 'proprietaria@example.test';
-  let status: 'AWAITING_PAYMENT' | 'PAID' | 'PENDING' | 'APPROVED' = 'AWAITING_PAYMENT';
-  let submitted = 0;
-  const checkoutUrl = 'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=gastronexa-e2e';
-  await page.route(checkoutUrl, (route) =>
-    route.fulfill({ contentType: 'text/html', body: 'Pagamento de teste' }),
-  );
+  let status: 'PENDING' | 'APPROVED' = 'PENDING';
+  const requests: string[] = [];
   await page.route('**/*', async (route) => {
     const req = route.request();
     if (!['xhr', 'fetch'].includes(req.resourceType())) return route.fallback();
     const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
     const json = (body: unknown, code = 200) => route.fulfill({ json: body, status: code });
+    if (req.method() === 'POST' && endpoint.startsWith('/restaurant-trials/'))
+      requests.push(endpoint.split('/').at(-1)!);
     if (endpoint === '/auth/refresh') return json({}, 401);
     if (endpoint === '/restaurant-trials/availability')
       return json({ available: true, manualApproval: true });
     if (endpoint === '/platform/plans')
       return json({
         plans: [
-          { code: 'BASICO', name: 'Entrada', monthlyFee: 79.9, trialDays: 0 },
-          { code: 'PREMIUM', name: 'Avançado', monthlyFee: 149.9, trialDays: 0 },
+          { code: 'BASICO', name: 'Entrada', monthlyFee: 79.9, trialDays: 7 },
+          { code: 'PREMIUM', name: 'Avançado', monthlyFee: 149.9, trialDays: 15 },
         ],
       });
     if (endpoint.endsWith('/challenge'))
@@ -34,15 +32,16 @@ test('escolhe plano, paga a primeira mensalidade, solicita a abertura e recebe a
         category: 'PADARIA',
         plan: 'PREMIUM',
         quotedMonthlyFee: 149.9,
+        quotedTrialDays: 15,
         whatsappNotifications: true,
         code: '123456',
       });
-      expect(req.postDataJSON()).not.toHaveProperty('quotedTrialDays');
       return json(
         {
           requestId: 'pedido',
           plan: 'PREMIUM',
           monthlyFee: 149.9,
+          trialDays: 15,
           status,
           menuToken: 'sessao-verificada',
           expiresAt: '2099-01-01T00:00:00Z',
@@ -50,21 +49,17 @@ test('escolhe plano, paga a primeira mensalidade, solicita a abertura e recebe a
         201,
       );
     }
-    if (endpoint.endsWith('/checkout')) {
-      expect(req.postDataJSON()).toEqual({ email, menuToken: 'sessao-verificada' });
-      return json({ checkoutUrl });
-    }
     if (endpoint.endsWith('/status')) {
       expect(req.postDataJSON()).toEqual({ email, challenge: 'desafio', code: '123456' });
-      return json(
-        status === 'APPROVED' ? { status, adminPath: '/padaria/admin/chave-privada' } : { status },
-      );
-    }
-    if (endpoint.endsWith('/submit')) {
-      expect(status).toBe('PAID');
-      submitted++;
-      status = 'PENDING';
-      return json({ status });
+      return json({
+        status,
+        plan: 'PREMIUM',
+        trialDays: 15,
+        monthlyFee: 149.9,
+        ...(status === 'APPROVED'
+          ? { adminPath: '/padaria/admin/chave-privada', trialEndsAt: '2026-12-21T20:00:00Z' }
+          : {}),
+      });
     }
     return json({}, 404);
   });
@@ -81,26 +76,21 @@ test('escolhe plano, paga a primeira mensalidade, solicita a abertura e recebe a
   await page.getByRole('button', { name: 'Receber código por e-mail' }).click();
   await page.getByLabel('Código do e-mail').fill('123456');
   await page.getByLabel('Crie sua senha').fill('Teste-Somente123!');
-  await page.getByLabel(/Concordo com o plano/).check();
-  await page.getByRole('button', { name: 'Continuar para pagamento' }).click();
-  const submit = page.getByRole('button', { name: 'Solicitar abertura do sistema' });
-  await expect(submit).toHaveCount(0);
-  await page.getByRole('button', { name: 'Pagar mensalidade' }).click();
-  await expect(page).toHaveURL(checkoutUrl);
+  await expect(page.getByText('Avançado · 15 dias úteis grátis')).toBeVisible();
+  await page.getByLabel(/Concordo com as condições do teste/).check();
+  await page.getByRole('button', { name: 'Solicitar teste grátis' }).click();
+  await expect(page.getByRole('heading', { name: 'Solicitação recebida' })).toBeVisible();
+  await expect(page.getByText(/15 dias úteis começa na aprovação/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Acessar meu painel' })).toHaveCount(0);
+  expect(requests).toEqual(['challenge', 'requests']);
 
   await page.goto('/ativar/restaurante?acompanhar=1&collection_status=approved');
   await page.getByLabel('E-mail do cadastro').fill(email);
   await page.getByRole('button', { name: 'Receber código por e-mail' }).click();
   await page.getByLabel('Código do e-mail').fill('123456');
   await page.getByRole('button', { name: 'Consultar situação' }).click();
-  await expect(page.getByRole('button', { name: 'Pagar mensalidade' })).toBeVisible();
-  await expect(submit).toHaveCount(0);
-  status = 'PAID';
-  await page.getByRole('button', { name: 'Atualizar situação' }).click();
-  await expect(page.getByRole('heading', { name: 'Pagamento confirmado' })).toBeVisible();
-  await submit.click();
   await expect(page.getByRole('heading', { name: 'Solicitação recebida' })).toBeVisible();
-  expect(submitted).toBe(1);
+  await expect(page.getByText(/teste grátis termina/)).toHaveCount(0);
   status = 'APPROVED';
   await page.getByRole('button', { name: 'Atualizar situação' }).click();
   await expect(page.getByRole('link', { name: 'Acessar meu painel' })).toHaveAttribute(
@@ -108,9 +98,11 @@ test('escolhe plano, paga a primeira mensalidade, solicita a abertura e recebe a
     '/padaria/admin/chave-privada',
   );
   await expect(page.getByRole('button', { name: 'Pagar mensalidade' })).toHaveCount(0);
+  await expect(page.getByText('21 de dezembro de 2026')).toBeVisible();
+  expect(requests).toEqual(['challenge', 'requests', 'challenge', 'status', 'status']);
 });
 
-test('dono prepara o cardápio no primeiro formulário e envia os produtos ao iniciar o pagamento', async ({
+test('dono prepara o cardápio no primeiro formulário e envia os produtos ao solicitar o teste grátis', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -179,11 +171,26 @@ test('dono prepara o cardápio no primeiro formulário e envia os produtos ao in
     }
     if (endpoint.endsWith('/requests')) {
       const body = req.postDataJSON();
-      expect(body).toMatchObject({ email, category: 'HAMBURGUERIA', menuToken: session.menuToken, whatsappNotifications: false });
+      expect(body).toMatchObject({
+        email,
+        category: 'HAMBURGUERIA',
+        menuToken: session.menuToken,
+        whatsappNotifications: false,
+      });
       expect(body.menuItems).toEqual(
         [custom, drinks].map(({ image: _preview, ...product }) => product),
       );
-      return json({ requestId: 'pedido', status: 'AWAITING_PAYMENT', ...session }, 201);
+      return json(
+        {
+          requestId: 'pedido',
+          status: 'PENDING',
+          plan: 'BASICO',
+          monthlyFee: 79.9,
+          trialDays: 7,
+          ...session,
+        },
+        201,
+      );
     }
     return json({}, 404);
   });
@@ -207,9 +214,9 @@ test('dono prepara o cardápio no primeiro formulário e envia os produtos ao in
   await first.getByRole('button', { name: 'Gerar foto com IA' }).click();
   await expect(first.getByText('Foto ilustrativa gerada por IA')).toBeVisible();
   await page.getByLabel('Crie sua senha').fill('Teste-Somente123!');
-  await page.getByLabel(/Concordo com o plano/).check();
-  await page.getByRole('button', { name: 'Continuar para pagamento' }).click();
-  await expect(page.getByRole('heading', { name: 'Pague a primeira mensalidade' })).toBeVisible();
+  await page.getByLabel(/Concordo com as condições do teste/).check();
+  await page.getByRole('button', { name: 'Solicitar teste grátis' }).click();
+  await expect(page.getByRole('heading', { name: 'Solicitação recebida' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Solicitar abertura do sistema' })).toHaveCount(0);
   expect(requests).toEqual(['challenge', 'menu-session', 'menu-preview', 'menu-image', 'requests']);
 });

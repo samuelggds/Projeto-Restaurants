@@ -3,7 +3,6 @@ import { isAxiosError } from 'axios';
 import { CircleCheck, MailCheck } from 'lucide-react';
 import {
   checkOpeningStatus,
-  checkoutRestaurantOpening,
   submitRestaurantOpening,
   requestTrialCode,
   trialRequestError,
@@ -12,6 +11,7 @@ import {
   type TrackingProof,
   type TrialChallenge,
 } from './trialApi';
+import { trialDuration } from '../trialDuration';
 
 type Props = { receipt?: OpeningReceipt; initialProof?: TrackingProof };
 
@@ -83,7 +83,7 @@ export default function OpeningStatus({ receipt, initialProof }: Props) {
       )}
       <h1 id="gx-trial-title">
         {status?.status === 'AWAITING_PAYMENT'
-          ? 'Pague a primeira mensalidade'
+          ? 'Conclua seu pedido de teste'
           : status?.status === 'PAID'
             ? 'Pagamento confirmado'
             : status?.status === 'PENDING'
@@ -94,42 +94,20 @@ export default function OpeningStatus({ receipt, initialProof }: Props) {
                   ? 'Solicitação recusada'
                   : 'Acompanhar solicitação'}
       </h1>
-      {status?.status === 'AWAITING_PAYMENT' && (
-        <>
-          {status.plan && status.monthlyFee != null && (
-            <p>
-              <strong>
-                {status.plan === 'PREMIUM' ? 'Avançado' : 'Entrada'} ·{' '}
-                {status.monthlyFee.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
-                /mês
-              </strong>
-            </p>
-          )}
-          <p>
-            Seu cadastro e o cardápio estão salvos. Pague por Pix ou cartão no Mercado Pago. Depois
-            da confirmação, volte aqui para solicitar a abertura do sistema.
-          </p>
-          {proof && (
-            <button
-              type="button"
-              className="gx-trial__primary"
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  window.location.assign(await checkoutRestaurantOpening(proof));
-                })
-              }
-            >
-              Pagar mensalidade
-            </button>
-          )}
-        </>
+      {status?.plan && status.monthlyFee != null && (
+        <p>
+          <strong>{status.plan === 'PREMIUM' ? 'Avançado' : 'Entrada'}</strong>
+          {' · '}
+          {status.monthlyFee.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}/mês
+          {status.trialDays ? ' após o teste grátis.' : '.'}
+        </p>
       )}
-      {status?.status === 'PAID' && (
+      {(status?.status === 'AWAITING_PAYMENT' || status?.status === 'PAID') && (
         <>
           <p>
-            A primeira mensalidade foi confirmada. Envie agora o cadastro para análise da equipe
-            GastroNexa.
+            {status.status === 'PAID'
+              ? 'A primeira mensalidade foi confirmada. Envie seu cadastro para análise da equipe GastroNexa.'
+              : 'Seu cadastro e seu cardápio estão salvos. Envie seu pedido de teste grátis para análise. Nenhum pagamento é necessário.'}
           </p>
           {proof && (
             <button
@@ -142,7 +120,9 @@ export default function OpeningStatus({ receipt, initialProof }: Props) {
                 })
               }
             >
-              Solicitar abertura do sistema
+              {status.status === 'PAID'
+                ? 'Solicitar abertura do sistema'
+                : 'Solicitar teste grátis'}
             </button>
           )}
         </>
@@ -150,8 +130,10 @@ export default function OpeningStatus({ receipt, initialProof }: Props) {
       {status?.status === 'PENDING' && (
         <>
           <p>
-            Seu pedido de abertura está em análise pela equipe GastroNexa. A assinatura começa após
-            a aprovação.
+            Seu cadastro está em análise pela equipe GastroNexa.
+            {status.trialDays
+              ? ` Seu teste grátis de ${trialDuration(status.trialDays)} começa na aprovação.`
+              : ''}
           </p>
         </>
       )}
@@ -161,6 +143,18 @@ export default function OpeningStatus({ receipt, initialProof }: Props) {
             Seu restaurante já tem acesso à GastroNexa. Entre com o e-mail e a senha do cadastro
             para configurar a loja e começar a vender.
           </p>
+          {status.trialEndsAt && (
+            <p>
+              Seu teste grátis termina em{' '}
+              <strong>
+                {new Intl.DateTimeFormat('pt-BR', {
+                  dateStyle: 'long',
+                  timeZone: 'America/Sao_Paulo',
+                }).format(new Date(status.trialEndsAt))}
+              </strong>
+              .
+            </p>
+          )}
           {status.adminPath ? (
             <a className="gx-trial__primary" href={status.adminPath}>
               Acessar meu painel
@@ -184,7 +178,9 @@ export default function OpeningStatus({ receipt, initialProof }: Props) {
               ? 'O Mercado Pago confirmou o estorno integral da primeira mensalidade.'
               : status.refundStatus === 'FAILED'
                 ? 'O estorno integral precisa de atendimento. Fale com a equipe para acompanhar a devolução.'
-                : 'O estorno integral da primeira mensalidade está pendente de confirmação pelo Mercado Pago.'}
+                : status.refundStatus === 'PENDING'
+                  ? 'O estorno integral da primeira mensalidade está pendente de confirmação pelo Mercado Pago.'
+                  : 'Nenhum valor foi cobrado pelo teste.'}
           </p>
           <a className="gx-trial__primary" href="/#contato">
             Falar com a equipe

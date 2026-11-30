@@ -22,6 +22,7 @@ import {
 } from './trialApi';
 import OpeningStatus from './OpeningStatus';
 import { RESTAURANT_TRIAL_PATH } from '../marketingPaths';
+import { trialDuration } from '../trialDuration';
 import { SignupMenuFields } from './SignupMenuFields';
 import { useSignupMenu } from './useSignupMenu';
 import './RestaurantTrialSignup.css';
@@ -161,6 +162,7 @@ export default function RestaurantTrialSignup() {
       category,
       plan: plan.code,
       quotedMonthlyFee: plan.monthlyFee,
+      quotedTrialDays: plan.trialDays,
     });
   }
 
@@ -330,7 +332,7 @@ export default function RestaurantTrialSignup() {
                 {menu.session ? (
                   <>
                     E-mail confirmado. Finalize o cardápio de{' '}
-                    <strong>{details.restaurantName}</strong> e continue para o pagamento.
+                    <strong>{details.restaurantName}</strong> e solicite seu teste grátis.
                   </>
                 ) : (
                   <>
@@ -383,19 +385,18 @@ export default function RestaurantTrialSignup() {
                       </small>
                       <div className="gx-trial__terms">
                         <strong>
-                          {plan.name} · {currency.format(plan.monthlyFee)}/mês
+                          {plan.name} · {trialDuration(plan.trialDays)} grátis
                         </strong>
                         <span>
-                          Pague a primeira mensalidade por Pix ou cartão. Após a confirmação,
-                          solicite a abertura do sistema. A assinatura começa quando a equipe
-                          aprovar seu cadastro. Em caso de recusa, o valor é devolvido
-                          integralmente.
+                          O teste começa quando a equipe aprovar seu restaurante. Você pode
+                          solicitar o teste sem cartão e sem pagar. Após o teste, a mensalidade do
+                          plano é de {currency.format(plan.monthlyFee)}.
                         </span>
                       </div>
                       <label className="gx-trial__agree">
                         <input type="checkbox" required />{' '}
                         <span>
-                          Concordo com o plano, a mensalidade e os{' '}
+                          Concordo com as condições do teste e os{' '}
                           <a href="/termos" target="_blank" rel="noopener noreferrer">
                             termos de uso
                           </a>
@@ -420,7 +421,7 @@ export default function RestaurantTrialSignup() {
                     ? 'Aguarde…'
                     : prepareMenu
                       ? 'Preparar meu cardápio'
-                      : 'Continuar para pagamento'}
+                      : 'Solicitar teste grátis'}
                 </button>
                 <div className="gx-trial__actions">
                   {!menu.session && (
@@ -445,7 +446,7 @@ export default function RestaurantTrialSignup() {
           ) : (
             <>
               <h1 id="gx-trial-title">Cadastre seu restaurante</h1>
-              <p>Cadastre seu restaurante e escolha como montar seu primeiro cardápio.</p>
+              <p>Monte seu primeiro cardápio e solicite um teste grátis para o seu restaurante.</p>
               <form onSubmit={start} aria-busy={busy}>
                 <fieldset disabled={busy} className="gx-trial__fields">
                   <div className="gx-trial__pair">
@@ -522,7 +523,9 @@ export default function RestaurantTrialSignup() {
                       name="whatsappNotifications"
                       defaultChecked={details?.whatsappNotifications ?? false}
                     />
-                    <span>Quero receber os links de acesso e os lembretes da mensalidade neste WhatsApp.</span>
+                    <span>
+                      Quero receber os links de acesso e os lembretes da mensalidade neste WhatsApp.
+                    </span>
                   </label>
                   <SignupMenuFields menu={menu} />
                   <label>
@@ -548,8 +551,8 @@ export default function RestaurantTrialSignup() {
                 </fieldset>
                 {plan && (
                   <p className="gx-trial__hint">
-                    Após pagar a primeira mensalidade de {currency.format(plan.monthlyFee)}, você
-                    pode enviar o cadastro para análise.
+                    {trialDuration(plan.trialDays)} de teste grátis a partir da aprovação, sem
+                    cartão. Após o teste, {currency.format(plan.monthlyFee)}/mês.
                   </p>
                 )}
                 {plans?.length === 0 && (

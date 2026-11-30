@@ -11,6 +11,7 @@ import {
 } from './tenantE2EHarness.js';
 import {
   drainSignupRefunds,
+  reconcileSignupPayment,
   signupGateway,
 } from '../../modules/restaurants/services/signupPaymentService.js';
 import { issueMenuSession } from '../../modules/restaurants/services/trialSignupCredentials.js';
@@ -46,6 +47,7 @@ test('notificação assinada e consulta ao provedor confirmam pagamento e devolu
       plan: 'BASICO',
       whatsapp: '85999990000',
       monthlyFee: 79.9,
+      status: 'AWAITING_PAYMENT',
     },
   });
   const post = (path: string, json: Record<string, unknown>) =>
@@ -53,24 +55,33 @@ test('notificação assinada e consulta ao provedor confirmam pagamento e devolu
   let amount = 78,
     returned = 0,
     status = 'approved';
+  let refundProcessing = false;
+  let refundUnavailable = true;
+  const retryNow = () =>
+    prisma.restaurantSignupRequest.update({
+      where: { id },
+      data: { refundNextAttemptAt: new Date() },
+    });
   t.mock.method(signupGateway, 'get', async (resourceId: string) => ({
     id: Number(resourceId),
     status,
     transaction_amount: amount,
     transaction_amount_refunded: returned,
+    refunds: refundProcessing ? [{ status: 'in_process' }] : [],
     currency_id: 'BRL',
     external_reference: 'restaurant-signup:' + id,
     metadata: { signup_request_id: id },
     live_mode: true,
   }));
-  const refund = t.mock.method(signupGateway, 'refund', async (resourceId: string) => {
-    assert.equal(resourceId, paymentId);
-    return { status: 'in_process' };
-  });
-  const checkout = t.mock.method(
+  const refund = t.mock.method(
     signupGateway,
-    'createCheckout',
-    async () => 'https://www.mercadopago.com.br/checkout/test',
+    'refund',
+    async (resourceId: string, remainingCents?: number) => {
+      assert.equal(resourceId, paymentId);
+      if (refundUnavailable) throw new Error('Falha temporária no provedor simulado.');
+      assert.equal(remainingCents, returned ? 6990 : undefined);
+      return { status: 'in_process' };
+    },
   );
   const notify = (valid = true) => {
     const ts = String(Math.floor(Date.now() / 1000)),
@@ -91,10 +102,7 @@ test('notificação assinada e consulta ao provedor confirmam pagamento e devolu
       },
     );
   };
-  assert.equal((await post('checkout', proof)).response.status, 200);
-  assert.equal((await post('checkout', proof)).response.status, 200);
-  assert.equal(checkout.mock.callCount(), 1);
-  assert.equal((await post('submit', proof)).response.status, 409);
+  assert.equal((await post('checkout', proof)).response.status, 410);
   assert.equal((await notify(false)).status, 401);
   assert.equal((await notify()).status, 200);
   assert.equal((await row()).status, 'AWAITING_PAYMENT');
@@ -110,10 +118,22 @@ test('notificação assinada e consulta ao provedor confirmam pagamento e devolu
   });
   await Promise.all([drainSignupRefunds(), drainSignupRefunds()]);
   assert.equal(refund.mock.callCount(), 1);
+  assert.equal((await row()).refundStatus, 'FAILED');
+  refundUnavailable = false;
+  await retryNow();
+  await drainSignupRefunds();
   assert.equal((await row()).refundStatus, 'PENDING');
+  refundProcessing = true;
+  await retryNow();
+  await drainSignupRefunds();
+  assert.equal(refund.mock.callCount(), 2);
+  refundProcessing = false;
   returned = 10;
   assert.equal((await notify()).status, 200);
   assert.equal((await row()).refundedAt, null);
+  await retryNow();
+  await drainSignupRefunds();
+  assert.equal(refund.mock.callCount(), 3);
   returned = 79.9;
   status = 'refunded';
   assert.equal((await notify()).status, 200);
@@ -123,9 +143,58 @@ test('notificação assinada e consulta ao provedor confirmam pagamento e devolu
   assert.ok(result.refundedAt);
   assert.equal((await notify()).status, 200);
   await drainSignupRefunds();
-  assert.equal(refund.mock.callCount(), 1);
+  assert.equal(refund.mock.callCount(), 3);
   assert.equal((await row()).refundedAt?.toISOString(), result.refundedAt);
   assert.equal(await prisma.restaurant.count(), 0);
+});
+
+test('dono pode converter o cadastro antigo em teste grátis e pagamento tardio volta para o pagador', async (t) => {
+  await resetTenantE2EDatabase();
+  const app = await startTenantTestApplication();
+  t.after(() => app.close());
+  const id = randomUUID(),
+    email = 'conversao@example.test';
+  await prisma.restaurantSignupRequest.create({
+    data: {
+      id,
+      email,
+      ownerName: 'Cliente',
+      restaurantName: 'Cantina',
+      category: 'RESTAURANTE',
+      plan: 'PREMIUM',
+      whatsapp: '11999990000',
+      monthlyFee: 149.9,
+      status: 'AWAITING_PAYMENT',
+      checkoutUrl: 'https://www.mercadopago.com.br/checkout/teste',
+    },
+  });
+  const proof = { email, menuToken: issueMenuSession(email, id).menuToken };
+  const post = (path: string) =>
+    apiRequest(app.baseUrl, '/restaurant-trials/' + path, undefined, {
+      method: 'POST',
+      json: proof,
+    });
+  const decisions = await Promise.all([post('submit'), post('submit')]);
+  for (const result of decisions)
+    assert.deepEqual(result.data, { requestId: id, status: 'PENDING', trialDays: 15 });
+  assert.equal((await post('checkout')).response.status, 410);
+  const paymentId = '90409';
+  t.mock.method(signupGateway, 'get', async () => ({
+    id: Number(paymentId),
+    status: 'approved',
+    transaction_amount: 149.9,
+    currency_id: 'BRL',
+    external_reference: 'restaurant-signup:' + id,
+    metadata: { signup_request_id: id },
+    live_mode: true,
+  }));
+  const refund = t.mock.method(signupGateway, 'refund', async () => ({}));
+  await reconcileSignupPayment(paymentId);
+  assert.equal(refund.mock.calls[0].arguments[0], paymentId);
+  const saved = await prisma.restaurantSignupRequest.findUniqueOrThrow({ where: { id } });
+  assert.equal(saved.status, 'PENDING');
+  assert.equal(saved.paidAt, null);
+  assert.equal(saved.checkoutUrl, null);
 });
 
 test('apresentação é liberada uma vez por conta administrativa mesmo com acessos concorrentes', async (t) => {

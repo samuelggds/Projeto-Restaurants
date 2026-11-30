@@ -18,6 +18,7 @@ import {
   platformStatusHandler,
 } from './middlewares/platformMaintenanceMiddleware.js';
 import platformPlanCatalogService from './modules/billing/services/PlatformPlanCatalogService.js';
+import { PLAN_CONFIG } from './modules/billing/config/planConfig.js';
 import customDomainController from './modules/customDomains/controllers/CustomDomainController.js';
 
 const app = express();
@@ -94,7 +95,7 @@ app.get('/platform/plans', async (_req, res) => {
         name: plan.name,
         description: plan.description,
         monthlyFee: plan.monthlyFee,
-        trialDays: plan.trialDays,
+        trialDays: PLAN_CONFIG[plan.plan].trialDays,
         features: plan.features,
         featured: plan.featured,
       })),

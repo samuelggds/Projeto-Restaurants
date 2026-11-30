@@ -2713,6 +2713,7 @@ model RestaurantSignupRequest {
   category        String
   plan            PlanType
   monthlyFee      Decimal @db.Decimal(10, 2)
+  trialDays       Int?
   passwordHash    String?
   menuItems       Json?
   status          RestaurantSignupStatus @default(AWAITING_PAYMENT)

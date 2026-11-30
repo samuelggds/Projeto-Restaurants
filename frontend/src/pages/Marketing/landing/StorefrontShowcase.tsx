@@ -62,10 +62,10 @@ export function StorefrontShowcase() {
         <div className="gx-storefronts__signup">
           <Store className="gx-storefronts__signup-icon" size={28} aria-hidden="true" />
           <div>
-            <h3>Seu restaurante já pode começar o cadastro</h3>
-            <p>Monte seu cardápio, escolha um plano e pague a primeira mensalidade. Depois, solicite a abertura. Assim que a equipe aprovar, você pode começar a vender.</p>
+            <h3>Experimente a GastroNexa no seu restaurante</h3>
+            <p>Você tem <strong>7 dias úteis grátis no plano Entrada</strong> ou <strong>15 no Avançado</strong>. Monte seu cardápio sem cartão e sem pagamento. O teste começa quando a equipe liberar seu acesso.</p>
           </div>
-          <a href={RESTAURANT_TRIAL_PATH}>Cadastrar meu restaurante <ArrowRight size={18} aria-hidden="true" /></a>
+          <a href={RESTAURANT_TRIAL_PATH}>Solicitar teste grátis <ArrowRight size={18} aria-hidden="true" /></a>
         </div>
         <ul className="gx-storefronts__list">
           {storefronts.map((store) => (

@@ -1,7 +1,6 @@
 import axios from 'axios';
 import api from '../../../Services/api';
 import { toUserFacingErrorMessage } from '../../../shared/errors/userFacingError';
-import { isValidPaymentLink } from '../../../shared/security/paymentLink';
 import type { RestaurantCategory } from '../../../config/restaurantCategory';
 
 export type TrialPlanCode = 'BASICO' | 'PREMIUM';
@@ -9,6 +8,7 @@ export type TrialPlan = {
   code: TrialPlanCode;
   name: string;
   monthlyFee: number;
+  trialDays: number;
 };
 export type TrialChallenge = { challenge: string; expiresInMinutes: number };
 export type TrialAccess = { adminPath: string; menuPath: string; trialEndsAt: string };
@@ -32,6 +32,7 @@ export type TrialDetails = {
   category: RestaurantCategory;
   plan: TrialPlanCode;
   quotedMonthlyFee: number;
+  quotedTrialDays: number;
 };
 
 // Public signup is independent of any restaurant session already open in this browser.
@@ -63,7 +64,9 @@ export async function loadTrialPlans(signal: AbortSignal): Promise<TrialPlan[]> 
       typeof plan.name === 'string' &&
       plan.name.trim() &&
       Number.isFinite(plan.monthlyFee) &&
-      plan.monthlyFee > 0,
+      plan.monthlyFee > 0 &&
+      Number.isInteger(plan.trialDays) &&
+      plan.trialDays > 0,
   );
 }
 
@@ -135,6 +138,8 @@ export type OpeningStatus = {
   status: 'AWAITING_PAYMENT' | 'PAID' | 'PENDING' | 'APPROVED' | 'REJECTED';
   plan?: TrialPlanCode;
   monthlyFee?: number;
+  trialDays?: number;
+  trialEndsAt?: string;
   adminPath?: string;
   refundStatus?: 'PENDING' | 'FAILED' | 'REFUNDED' | null;
   rejectionReason?: string;
@@ -145,29 +150,37 @@ export type TrackingProof = { email: string } & (
 );
 
 function readOpeningStatus(data: OpeningStatus): OpeningStatus {
+  const validPlan = data?.plan === 'BASICO' || data?.plan === 'PREMIUM';
+  const terms = {
+    ...(validPlan && Number.isFinite(data.monthlyFee) && data.monthlyFee > 0
+      ? { plan: data.plan, monthlyFee: data.monthlyFee }
+      : {}),
+    ...(Number.isInteger(data?.trialDays) && data.trialDays > 0
+      ? { trialDays: data.trialDays }
+      : {}),
+  };
   if (['AWAITING_PAYMENT', 'PAID', 'PENDING'].includes(data?.status)) {
-    const validPlan = data.plan === 'BASICO' || data.plan === 'PREMIUM';
-    return {
-      status: data.status,
-      ...(validPlan && Number.isFinite(data.monthlyFee) && data.monthlyFee > 0
-        ? { plan: data.plan, monthlyFee: data.monthlyFee }
-        : {}),
-    };
+    return { status: data.status, ...terms };
   }
   if (data?.status === 'REJECTED') {
     return {
       status: data.status,
+      ...terms,
       refundStatus: data.refundStatus ?? null,
       rejectionReason: typeof data.rejectionReason === 'string' ? data.rejectionReason : undefined,
     };
   }
   if (data?.status === 'APPROVED') {
-    if (!data.adminPath) return { status: 'APPROVED' };
+    const trialEndsAt =
+      typeof data.trialEndsAt === 'string' && Number.isFinite(Date.parse(data.trialEndsAt))
+        ? data.trialEndsAt
+        : undefined;
+    if (!data.adminPath) return { status: 'APPROVED', ...terms, trialEndsAt };
     if (
       typeof data.adminPath === 'string' &&
       /^\/[a-z0-9]+(?:-[a-z0-9]+)*\/admin\/[\w-]+$/u.test(data.adminPath)
     )
-      return { status: 'APPROVED', adminPath: data.adminPath };
+      return { status: 'APPROVED', adminPath: data.adminPath, ...terms, trialEndsAt };
   }
   throw new Error('Não foi possível confirmar a situação do cadastro.');
 }
@@ -195,14 +208,6 @@ export async function requestRestaurantOpening(
 export async function checkOpeningStatus(proof: TrackingProof): Promise<OpeningStatus> {
   const { data } = await axios.post('/restaurant-trials/status', proof, publicRequest());
   return readOpeningStatus(data);
-}
-
-export async function checkoutRestaurantOpening(proof: TrackingProof) {
-  const { data } = await axios.post('/restaurant-trials/checkout', proof, publicRequest());
-  if (!isValidPaymentLink(data?.checkoutUrl, true)) {
-    throw new Error('Link de pagamento inválido.');
-  }
-  return data.checkoutUrl as string;
 }
 
 export async function submitRestaurantOpening(proof: TrackingProof) {

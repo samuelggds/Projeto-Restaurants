@@ -19,6 +19,9 @@ const activationFields = {
   category: restaurantCategorySchema,
   plan: z.enum(AVAILABLE_PLAN_TYPES),
   quotedMonthlyFee: z.number().nonnegative(),
+  // Older clients can replay an existing registration without a trial quote.
+  // The registration service requires a matching positive quote for every new request.
+  quotedTrialDays: z.number().int().min(1).max(90).optional(),
 };
 export const trialActivationSchema = z.union([
   trialVerificationSchema.extend(activationFields),
@@ -62,7 +65,8 @@ export class PublicRestaurantTrialService {
     const { id, ...session } = verifiedRegistration(data);
     const { request, created } = await storeSignupRequest(id, data);
     return { created, result: {
-      requestId: request.id, status: request.status, plan: request.plan, monthlyFee: Number(request.monthlyFee), ...session,
+      requestId: request.id, status: request.status, plan: request.plan, monthlyFee: Number(request.monthlyFee),
+      trialDays: request.trialDays, ...session,
     } };
   }
 }

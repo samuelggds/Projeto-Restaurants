@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import prisma from '../../../config/prisma.js';
 import { commercialWhatsappAiEnabled, generateCommercialWhatsappAiReply } from './CommercialWhatsappAiService.js';
 import { realtimePublisher } from '../../../realtime/realtimePublisher.js';
+import { currentOwnerWhatsappText, isOwnerWhatsappKind, ownerWhatsappKinds } from '../../restaurants/services/ownerWhatsappNotifications.js';
 import { resumeUnansweredCustomerHandoffs } from './CommercialWhatsappHandoffRecoveryService.js';
 import { botReplyForMessage } from '../domain/commercialWhatsappMenu.js';
 import { parseCommercialWhatsappInboundContent } from '../domain/commercialWhatsappInboundContent.js';
@@ -558,10 +559,14 @@ export async function processPlatformEvolutionInbound(
     const ownReply = await prisma.salesLeadWhatsappOutbox.findFirst({
       where: {
         conversation: { is: { phone } },
-        kind: { in: AUTOMATIC_REPLY_KINDS },
+        kind: { in: [...AUTOMATIC_REPLY_KINDS, ...ownerWhatsappKinds] },
         body: text,
         status: { in: ['UNCERTAIN', 'SENT'] },
-        createdAt: { gte: new Date(receivedAt.getTime() - 60_000) },
+        OR: [
+          { createdAt: { gte: new Date(receivedAt.getTime() - 60_000) } },
+          { sentAt: { gte: new Date(receivedAt.getTime() - 60_000) } },
+          { kind: { in: [...ownerWhatsappKinds] }, status: 'UNCERTAIN', availableAt: { gte: new Date(receivedAt.getTime() - 60_000) } },
+        ],
       },
       select: { id: true },
     });
@@ -822,7 +827,7 @@ export async function deliverPlatformWhatsappOutbox() {
 
   const lockToken = randomUUID();
   const rows = await prisma.$queryRaw<
-    { id: string; conversationId: string; kind: string; body: string; attempts: number; phone: string }[]
+    { id: string; conversationId: string; kind: string; deduplicationKey: string; body: string; attempts: number; phone: string }[]
   >`
     WITH picked AS (
       SELECT o."id" FROM "SalesLeadWhatsappOutbox" o
@@ -838,7 +843,7 @@ export async function deliverPlatformWhatsappOutbox() {
         "attempts" = o."attempts" + 1
     FROM picked, "SalesLeadWhatsappConversation" c
     WHERE o."id" = picked."id" AND c."id" = o."conversationId"
-    RETURNING o."id", o."conversationId", o."kind", o."body", o."attempts", c."phone"`;
+    RETURNING o."id", o."conversationId", o."kind", o."deduplicationKey", o."body", o."attempts", c."phone"`;
 
   const hasPolicyControlledReplies = rows.some((item) =>
     AUTOMATIC_REPLY_KINDS.includes(item.kind) || item.kind === 'MANUAL',
@@ -918,6 +923,7 @@ export async function deliverPlatformWhatsappOutbox() {
 
       if (
         item.kind !== 'MANUAL' &&
+        !isOwnerWhatsappKind(item.kind) &&
         !AUTOMATIC_REPLY_KINDS.includes(item.kind) &&
         conversation.automationMode !== 'BOT'
       ) {
@@ -973,6 +979,17 @@ export async function deliverPlatformWhatsappOutbox() {
       }
 
       let outgoingBody = item.body;
+      if (isOwnerWhatsappKind(item.kind)) {
+        const message = await currentOwnerWhatsappText(item.kind, item.deduplicationKey, item.phone);
+        if (!message) {
+          await prisma.salesLeadWhatsappOutbox.updateMany({
+            where: { id: item.id, status: 'PENDING', lockToken },
+            data: { status: 'SUPPRESSED', suppressedReason: 'owner_notice_outdated', lockedUntil: null, lockToken: null },
+          });
+          continue;
+        }
+        outgoingBody = message;
+      }
       let handoffToHuman = item.kind === 'HANDOFF';
       if (item.kind === 'AI_REPLY') {
         // On each message, load only this lead's short history. No tenant data or secrets.
@@ -1028,13 +1045,14 @@ export async function deliverPlatformWhatsappOutbox() {
           id: item.id,
           status: 'PENDING',
           lockToken,
-          conversation: {
+          ...(!isOwnerWhatsappKind(item.kind) && { conversation: {
             is: { automationMode: item.kind === 'MANUAL' ? 'HUMAN' : 'BOT' },
-          },
+          } }),
         },
         data: {
           status: 'UNCERTAIN',
           body: outgoingBody,
+          ...(isOwnerWhatsappKind(item.kind) && { availableAt: new Date() }),
           lockedUntil: null,
           lockToken: null,
         },

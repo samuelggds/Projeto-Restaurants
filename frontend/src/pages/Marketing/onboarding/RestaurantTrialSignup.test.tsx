@@ -17,12 +17,15 @@ const basic = { code: 'BASICO', name: 'Entrada', monthlyFee: 79.9, trialDays: 7 
 const premium = { code: 'PREMIUM', name: 'Avançado', monthlyFee: 149.9, trialDays: 15 };
 const verified = {
   requestId: '87654321-abcd-4cde-9f00-123456789abc',
-  status: 'AWAITING_PAYMENT',
+  status: 'PENDING',
+  plan: 'PREMIUM',
+  monthlyFee: 149.9,
+  trialDays: 15,
   menuToken: 'token-verificado',
   expiresAt: '2099-01-01T00:00:00Z',
 };
 
-describe('cadastro pago do restaurante', () => {
+describe('solicitação de teste grátis do restaurante', () => {
   let root: Root;
   let container: HTMLDivElement;
   const get = vi.spyOn(axios, 'get');
@@ -142,7 +145,7 @@ describe('cadastro pago do restaurante', () => {
       expect.objectContaining({ withCredentials: false }),
     );
     expect(container.textContent).toContain('149,90');
-    expect(container.textContent).not.toContain('dias úteis');
+    expect(container.textContent).toContain('15 dias úteis grátis');
     expect(container.querySelector('a[href*="/admin/"]')).toBeNull();
     await act(async () => confirm());
     expect(post).toHaveBeenCalledWith(
@@ -153,11 +156,17 @@ describe('cadastro pago do restaurante', () => {
         challenge: 'teste',
         code: '123456',
         quotedMonthlyFee: 149.9,
+        quotedTrialDays: 15,
         whatsappNotifications: false,
       }),
       expect.objectContaining({ withCredentials: false }),
     );
-    expect(container.textContent).toContain('Pague a primeira mensalidade');
+    expect(container.textContent).toContain('Solicitação recebida');
+    expect(container.textContent).toContain('15 dias úteis começa na aprovação');
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      '/restaurant-trials/challenge',
+      '/restaurant-trials/requests',
+    ]);
     expect(container.querySelector('a[href*="/admin/"]')).toBeNull();
     expect(container.textContent).not.toContain('Solicitar abertura do sistema');
     expect(window.location.search).toBe('?modelo=pizzaria&plano=PREMIUM');
@@ -196,6 +205,7 @@ describe('cadastro pago do restaurante', () => {
       data: {
         plans: [
           { ...premium, monthlyFee: 0 },
+          { ...basic, trialDays: 0 },
           { ...basic, code: 'GESTAO_TOTAL' },
         ],
       },
@@ -212,24 +222,34 @@ describe('cadastro pago do restaurante', () => {
     );
   });
 
-  it('permite o cadastro pago inclusive com aprovação manual e plano sem dias de teste', async () => {
+  it('permite solicitar o teste de 7 dias úteis sem cartão inclusive com aprovação manual', async () => {
     get.mockResolvedValueOnce({ data: { available: true, manualApproval: true } });
-    get.mockResolvedValueOnce({ data: { plans: [{ ...basic, trialDays: 0 }] } });
+    get.mockResolvedValueOnce({ data: { plans: [basic] } });
     await render();
     expect(field('plan').value).toBe('BASICO');
+    expect(container.textContent).toContain(
+      '7 dias úteis de teste grátis a partir da aprovação, sem cartão',
+    );
     await startChallenge();
     await act(async () => confirm());
-    expect(button('Pagar mensalidade')).toBeTruthy();
+    expect(post).toHaveBeenLastCalledWith(
+      '/restaurant-trials/requests',
+      expect.objectContaining({ quotedTrialDays: 7, quotedMonthlyFee: 79.9 }),
+      expect.anything(),
+    );
   });
 
   it('usa o plano e o preço persistidos quando o e-mail já tem um cadastro', async () => {
     await render();
     expect(field('plan').value).toBe('PREMIUM');
     await startChallenge();
-    post.mockResolvedValueOnce({ data: { ...verified, plan: 'BASICO', monthlyFee: 88.45 } });
+    post.mockResolvedValueOnce({
+      data: { ...verified, plan: 'BASICO', monthlyFee: 88.45, trialDays: 7 },
+    });
     await act(async () => confirm());
     expect(container.textContent).toContain('Entrada');
     expect(container.textContent).toContain('88,45');
+    expect(container.textContent).toContain('7 dias úteis');
     expect(container.textContent).not.toContain('149,90');
   });
 
@@ -242,7 +262,7 @@ describe('cadastro pago do restaurante', () => {
     expect(container.querySelector('a[href*="/admin/"]')).toBeNull();
   });
 
-  it('ignora o resultado da URL de retorno e usa a confirmação do servidor para habilitar a solicitação', async () => {
+  it('usa a resposta verificada do servidor para liberar a conta e preserva cadastros que já pagaram', async () => {
     window.history.replaceState(
       null,
       '',
@@ -256,7 +276,7 @@ describe('cadastro pago do restaurante', () => {
     fill('code', '123456');
     post.mockResolvedValueOnce({ data: { status: 'AWAITING_PAYMENT' } });
     await act(async () => submit());
-    expect(button('Pagar mensalidade')).toBeTruthy();
+    expect(button('Solicitar teste grátis')).toBeTruthy();
     expect(container.textContent).not.toContain('Solicitar abertura do sistema');
     post.mockResolvedValueOnce({ data: { status: 'PAID' } });
     await act(async () => button('Atualizar situação').click());
@@ -281,7 +301,24 @@ describe('cadastro pago do restaurante', () => {
     );
   });
 
+  it('converte o cadastro antigo sem pagamento em pedido de teste pelo e-mail verificado', async () => {
+    await render();
+    await startChallenge();
+    post.mockResolvedValueOnce({ data: { ...verified, status: 'AWAITING_PAYMENT' } });
+    await act(async () => confirm());
+    expect(container.textContent).not.toContain('Pagar mensalidade');
+    post.mockResolvedValueOnce({ data: verified });
+    await act(async () => button('Solicitar teste grátis').click());
+    expect(post).toHaveBeenLastCalledWith(
+      '/restaurant-trials/submit',
+      { email: 'dono@example.test', menuToken: verified.menuToken },
+      expect.anything(),
+    );
+    expect(container.textContent).toContain('Solicitação recebida');
+  });
+
   it.each([
+    [null, 'Nenhum valor foi cobrado pelo teste'],
     ['PENDING', 'pendente de confirmação'],
     ['FAILED', 'precisa de atendimento'],
     ['REFUNDED', 'confirmou o estorno integral'],
@@ -368,7 +405,7 @@ describe('cadastro pago do restaurante', () => {
     });
     expect(JSON.stringify(activation)).not.toContain('data:image');
     expect(activation).not.toHaveProperty('code');
-    expect(container.textContent).toContain('Pague a primeira mensalidade');
+    expect(container.textContent).toContain('Solicitação recebida');
   });
 
   it('permite digitar um produto sem foto, interromper a geração e prosseguir com os dados revisados', async () => {
@@ -392,7 +429,7 @@ describe('cadastro pago do restaurante', () => {
     });
     await verifyMenu();
     await act(async () => button('Gerar foto com IA').click());
-    expect(button('Continuar para pagamento').disabled).toBe(true);
+    expect(button('Solicitar teste grátis').disabled).toBe(true);
     await act(async () => button('Interromper geração').click());
     await act(async () => activateReviewed());
     expect(post.mock.calls.some(([url]) => url.endsWith('/menu-preview'))).toBe(false);

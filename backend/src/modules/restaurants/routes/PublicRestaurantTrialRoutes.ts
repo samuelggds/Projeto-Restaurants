@@ -6,7 +6,7 @@ import { trialChallengeSchema, trialVerificationSchema, TrialSignupError } from 
 import { generateTrialMenuImage, previewTrialMenu, trialGenerateSchema, trialPreviewSchema } from '../services/PublicTrialMenuService.js';
 import { TrialMenuMediaError } from '../services/trialMenuMedia.js';
 import { signupStatus, verifiedSignupEmail } from '../services/signupStatus.js';
-import { checkoutForSignup, reconcileSignupPayment, submitPaidSignup } from '../services/signupPaymentService.js';
+import { reconcileSignupPayment, submitExistingSignup } from '../services/signupPaymentService.js';
 import { authenticateMercadoPagoWebhook } from '../../payments/providers/mercadoPagoWebhookSignature.js';
 
 const router = Router();
@@ -37,8 +37,10 @@ const mediaLimit = rateLimit({ ...distributedRateLimitOptions('restaurant-trial-
 const verifyLimit = perEmailLimit('restaurant-trial-email-attempts', 8, true);
 
 router.post('/status', accessLimit, verifyLimit, async (req, res) => res.json(await signupStatus(verifiedSignupEmail(req.body))));
-router.post('/checkout', accessLimit, verifyLimit, async (req, res) => res.json(await checkoutForSignup(verifiedSignupEmail(req.body))));
-router.post('/submit', accessLimit, verifyLimit, async (req, res) => res.json(await submitPaidSignup(verifiedSignupEmail(req.body))));
+router.post('/checkout', accessLimit, (_req, res) => res.status(410).json({
+  error: 'O cadastro agora oferece teste grátis. Atualize a página para solicitá-lo sem pagamento.',
+}));
+router.post('/submit', accessLimit, verifyLimit, async (req, res) => res.json(await submitExistingSignup(verifiedSignupEmail(req.body))));
 router.post('/payment-webhook', async (req, res) => {
   const id = authenticateMercadoPagoWebhook(req, res);
   if (!id) return;

@@ -4,9 +4,9 @@ import prisma from '../../../config/prisma.js';
 import {
   getPlatformPaymentClient,
   getPlatformPaymentRefundClient,
-  getPlatformPreferenceClient,
 } from '../../billing/services/MercadoPagoClient.js';
 import { TrialSignupError } from './trialSignupCredentials.js';
+import { PLAN_CONFIG, isAvailablePlan } from '../../billing/config/planConfig.js';
 
 const refPrefix = 'restaurant-signup:';
 type SignupQuote = { id: string; monthlyFee: unknown };
@@ -26,43 +26,6 @@ export const signupGateway = {
     return remainingCents === undefined
       ? client.total(request)
       : client.create({ ...request, body: { amount: remainingCents / 100 } });
-  },
-  async createCheckout(row: SignupQuote & { email: string; plan: string }) {
-    const site = process.env.FRONTEND_URL;
-    const api = process.env.BACKEND_URL;
-    if (
-      !site ||
-      !api ||
-      (process.env.NODE_ENV === 'production' && ![site, api].every((v) => v.startsWith('https://')))
-    )
-      throw new TrialSignupError(503, 'O pagamento está temporariamente indisponível.');
-    const back = new URL('/ativar/restaurante?acompanhar=1', site).href;
-    const result = await getPlatformPreferenceClient().create({
-      body: {
-        external_reference: refPrefix + row.id,
-        metadata: { signup_request_id: row.id },
-        payer: { email: row.email },
-        items: [
-          {
-            id: row.plan,
-            title: 'GastroNexa · primeira mensalidade',
-            quantity: 1,
-            currency_id: 'BRL',
-            unit_price: Number(row.monthlyFee),
-          },
-        ],
-        back_urls: { success: back, failure: back, pending: back },
-        auto_return: 'approved',
-        notification_url:
-          api.replace(/\/$/u, '') + '/restaurant-trials/payment-webhook?source_news=webhooks',
-        payment_methods: { installments: 1 },
-      },
-      requestOptions: { idempotencyKey: row.id },
-    });
-    const url = result.init_point;
-    if (!url || !/^https:\/\/(?:www\.|sandbox\.)?mercadopago\.com\.br\//iu.test(url))
-      throw new TrialSignupError(502, 'Não foi possível abrir o checkout do Mercado Pago.');
-    return url;
   },
 };
 
@@ -89,27 +52,6 @@ function isFullyRefunded(payment: Payment) {
 }
 function isPaid(payment: Payment) {
   return payment.status === 'approved' && Number(payment.transaction_amount_refunded ?? 0) === 0;
-}
-
-export async function checkoutForSignup(email: string) {
-  const row = await prisma.restaurantSignupRequest.findFirst({
-    where: { email, status: 'AWAITING_PAYMENT' },
-    select: { id: true, email: true, monthlyFee: true, plan: true, checkoutUrl: true },
-  });
-  if (!row) throw new TrialSignupError(409, 'Consulte a situação do seu cadastro antes de pagar.');
-  if (row.checkoutUrl) return { checkoutUrl: row.checkoutUrl };
-  const url = await signupGateway.createCheckout(row);
-  await prisma.restaurantSignupRequest.updateMany({
-    where: { id: row.id, status: 'AWAITING_PAYMENT', checkoutUrl: null },
-    data: { checkoutUrl: url },
-  });
-  const saved = await prisma.restaurantSignupRequest.findUniqueOrThrow({
-    where: { id: row.id },
-    select: { status: true, checkoutUrl: true },
-  });
-  if (saved.status !== 'AWAITING_PAYMENT' || !saved.checkoutUrl)
-    throw new TrialSignupError(409, 'Consulte a situação atualizada do pagamento.');
-  return { checkoutUrl: saved.checkoutUrl };
 }
 
 // The signed notification only identifies a resource. Use the platform collector's own API for financial evidence.
@@ -147,7 +89,7 @@ export async function reconcileSignupPayment(id: string) {
     });
   } else if (isPaid(remote)) {
     await prisma.restaurantSignupRequest.updateMany({
-      where: { id: row.id, status: 'AWAITING_PAYMENT', paymentReference: null },
+      where: { id: row.id, status: 'AWAITING_PAYMENT', trialDays: null, paymentReference: null },
       data: {
         status: 'PAID',
         paymentReference: id,
@@ -156,20 +98,48 @@ export async function reconcileSignupPayment(id: string) {
     });
     const saved = await prisma.restaurantSignupRequest.findUniqueOrThrow({
       where: { id: row.id },
-      select: { paymentReference: true },
+      select: { paymentReference: true, trialDays: true },
     });
-    // A second real payment through the same hosted checkout must go back to its own payer.
-    if (saved.paymentReference && saved.paymentReference !== id) await signupGateway.refund(id);
+    // Old checkout links may still deliver a payment after the owner chose the free offer.
+    if (saved.trialDays !== null || (saved.paymentReference && saved.paymentReference !== id))
+      await signupGateway.refund(id);
   }
 }
 
-export async function submitPaidSignup(email: string) {
+export async function submitExistingSignup(email: string) {
   const row = await prisma.restaurantSignupRequest.findFirst({
     where: { email },
     orderBy: { createdAt: 'desc' },
-    select: { id: true, status: true, monthlyFee: true, paymentReference: true, paidAt: true },
+    select: {
+      id: true,
+      status: true,
+      plan: true,
+      trialDays: true,
+      monthlyFee: true,
+      paymentReference: true,
+      paidAt: true,
+    },
   });
-  if (row?.status === 'PENDING') return { requestId: row.id, status: row.status };
+  if (row?.status === 'PENDING')
+    return { requestId: row.id, status: row.status, trialDays: row.trialDays };
+  if (row?.status === 'AWAITING_PAYMENT' && isAvailablePlan(row.plan)) {
+    const trialDays = PLAN_CONFIG[row.plan].trialDays;
+    await prisma.restaurantSignupRequest.updateMany({
+      where: {
+        id: row.id,
+        status: 'AWAITING_PAYMENT',
+        trialDays: null,
+        paidAt: null,
+        paymentReference: null,
+      },
+      data: { trialDays, status: 'PENDING', checkoutUrl: null },
+    });
+    const current = await prisma.restaurantSignupRequest.findUniqueOrThrow({
+      where: { id: row.id },
+      select: { status: true, trialDays: true },
+    });
+    return { requestId: row.id, ...current };
+  }
   if (row?.status !== 'PAID' || !row.paymentReference || !row.paidAt)
     throw new TrialSignupError(
       409,
