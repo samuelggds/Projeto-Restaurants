@@ -1,5 +1,6 @@
 import { OrderType } from '@prisma/client';
 import { restaurantWhatsappAiCheckoutEnabled } from '../domain/restaurantWhatsappAiCheckoutPolicy.js';
+import { restaurantWhatsappAiPixEnabled } from '../domain/restaurantWhatsappAiPixPolicy.js';
 import { restaurantWhatsappAiDeliveryEnabled, DELIVERY_QUOTE_TTL_MS, MAX_DELIVERY_QUOTE_ATTEMPTS, newDeliveryCode, sealDeliveryAddress, openDeliveryAddress, type DeliveryAddress } from '../domain/restaurantWhatsappAiDeliveryPolicy.js';
 import { getConfiguredDeliveryRoutingProviderId } from '../../orders/services/GetDeliveryRoutingProvider.js';
 import type { TenantDbClient } from '../../../database/tenantDbContext.js';
@@ -279,6 +280,9 @@ function summarize(state:CartState,description:string[],prefix='Carrinho para re
     ...(state.confirmed&&restaurantWhatsappAiCheckoutEnabled()?[
       'Para criar o pedido de retirada e pagar em dinheiro no local: finalizar '+state.token+' dinheiro SEU NOME',
     ]:[]),
+    ...(state.confirmed&&restaurantWhatsappAiPixEnabled()?[
+      'Para pagar por Pix na retirada: finalizar '+state.token+' pix SEU NOME',
+    ]:[]),
     ...(state.confirmed&&restaurantWhatsappAiDeliveryEnabled()?[
       'Para cotar delivery: entrega '+state.token+' | rua | número | bairro | cidade | UF | CEP | complemento (opcional). O endereço será usado no serviço de mapas e na entrega.',
     ]:[]),
@@ -525,6 +529,7 @@ export async function finishWhatsappDeliveryQuote(db:TenantDbClient,identity:Ide
     'Frete: '+money(draft.feeCents),'Total com frete: '+money(draft.totalCents),
     'Válida por 5 minutos. Para criar o pedido e pagar em dinheiro na entrega:',
     'finalizar entrega '+token+' '+code+' dinheiro SEU NOME',
+    ...(restaurantWhatsappAiPixEnabled()?['Para pagar por Pix: finalizar entrega '+token+' '+code+' pix SEU NOME']:[]),
     'Nenhum pedido foi criado ou pagamento realizado.'].join('\n');
 }
 
