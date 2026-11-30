@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {parseFriendlyIntent,resolveFriendlyCartCommand,friendlyFinancialReply} from './restaurantWhatsappAiFriendlyPolicy.js';
+import {parseFriendlyIntent,resolveFriendlyCartCommand,friendlyFinancialReply,friendlyMenuUrl,friendlyMenuLink,friendlyGreeting} from './restaurantWhatsappAiFriendlyPolicy.js';
 import {emptyCartState,newCartToken} from './restaurantWhatsappAiCartPolicy.js';
 
 test('natural confirmations cannot authorize arbitrary payments',()=>{
@@ -21,4 +21,19 @@ test('financial presentation preserves the original code and does not invent sta
   assert.ok(friendlyFinancialReply(body).split('\n').includes(code));
   assert.doesNotMatch(friendlyFinancialReply(body),/Pagamento confirmado!/u);
   assert.equal(friendlyFinancialReply('Pagamento incerto'),'Pagamento incerto');
+});
+
+test('friendly menu uses only canonical restaurant slugs and natural phrases',()=>{
+  assert.equal(friendlyMenuUrl('north-pizza'),'https://www.gastronexa.com.br/north-pizza');
+  assert.equal(friendlyMenuUrl('other-restaurant'),'https://www.gastronexa.com.br/other-restaurant');
+  for(const invalid of [null,'','../other-restaurant','https://evil.example','north-pizza?x=1','north-pizza/other']){
+    assert.equal(friendlyMenuUrl(invalid),null);
+    assert.doesNotMatch(friendlyMenuLink(invalid),/https:/u);
+  }
+  assert.match(friendlyGreeting('North Pizza','north-pizza'),/https:\/\/www\.gastronexa\.com\.br\/north-pizza/u);
+  assert.doesNotMatch(friendlyGreeting('Other','other-restaurant'),/north-pizza/u);
+  assert.deepEqual(parseFriendlyIntent('Me manda o cardápio'),{kind:'MENU'});
+  assert.deepEqual(parseFriendlyIntent('Pra entrega'),{kind:'DELIVERY'});
+  assert.deepEqual(parseFriendlyIntent('Vou buscar aí'),{kind:'PICKUP'});
+  assert.deepEqual(parseFriendlyIntent('Vou pagar no Pix'),{kind:'PIX'});
 });
