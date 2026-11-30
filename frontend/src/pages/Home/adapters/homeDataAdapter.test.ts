@@ -8,6 +8,21 @@ import {
 } from './homeDataAdapter';
 
 describe('homeDataAdapter', () => {
+  it('exibe foto de perfil, capa e banners da categoria e respeita a visibilidade salva', () => {
+    const logo = '/cardapio-inicial/espresso.webp';
+    const cover = '/marketing-vitrines/hero-restaurantes-1440.webp';
+    const banner = { id: 7, title: 'Nosso cardápio', image: '/cardapio-inicial/croissant.webp', position: 0 };
+    const restaurant = { name: 'Café do Centro', logo, coverImage: cover, banners: [banner] };
+    const home = buildHomeData([], { restaurant });
+    expect(home.brand).toMatchObject({ logoUrl: logo, coverUrl: cover });
+    expect(home.banners).toEqual([expect.objectContaining(banner)]);
+    const changed = buildHomeData([], { restaurant: {
+      ...restaurant, logo: null, coverImage: null, banners: [{ ...banner, active: false }],
+    } });
+    expect(changed.brand).toMatchObject({ logoUrl: '', coverUrl: '' });
+    expect(changed.banners).toEqual([]);
+  });
+
   it('reaproveita a capa publica do login somente do restaurante atual', () => {
     const data = buildHomeData([], {
       restaurant: {

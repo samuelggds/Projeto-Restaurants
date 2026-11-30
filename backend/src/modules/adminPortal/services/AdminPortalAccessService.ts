@@ -3,6 +3,7 @@ import jwt, { type SignOptions } from 'jsonwebtoken';
 import type { Prisma } from '@prisma/client';
 import prisma from '../../../config/prisma.js';
 import { getJwtSecret } from '../../../config/auth.js';
+import { isBundledRestaurantPhoto } from '../../restaurantSettings/utils/normalizeRestaurantImage.js';
 
 const ROTATED_ACTION = 'ADMIN_PORTAL_KEY_ROTATED';
 const REVOKED_ACTION = 'ADMIN_PORTAL_KEY_REVOKED';
@@ -228,7 +229,7 @@ export class AdminPortalAccessService {
       const raw = String(value || '').trim();
       return raw.length <= 700_000 &&
         (/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/iu.test(raw) ||
-          /^https:\/\//iu.test(raw))
+          /^https:\/\//iu.test(raw) || isBundledRestaurantPhoto(raw))
         ? raw : '';
     };
     return {

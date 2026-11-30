@@ -616,7 +616,7 @@ export function mapEmployeeRoleToApi(role: Employee['role']) {
 
 export default function Admin() {
   const navigate = useNavigate();
-  const { logout } = useAuth();
+  const { user, logout } = useAuth();
 
   const [settings, setSettings] = useState<AdminSettings>(adminMockSettings);
   const [settingsId, setSettingsId] = useState<number | null>(null);
@@ -916,6 +916,7 @@ export default function Admin() {
 
   return (
     <AdminPage
+      welcomeAccountKey={user?.role === 'ADMIN' && user.restaurantId ? `${user.restaurantId}:${user.id}` : undefined}
       initialSettings={settings}
       restaurantSlug={restaurantSlug}
       currentPlanCode={currentPlanCode}

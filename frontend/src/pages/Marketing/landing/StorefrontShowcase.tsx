@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
-import { Expand, SunMoon, X } from 'lucide-react';
+import { ArrowRight, Expand, Store, SunMoon, X } from 'lucide-react';
+import { RESTAURANT_TRIAL_PATH } from '../marketingPaths';
 import { demoStores, toggleStorefrontTheme, type DemoSlug } from './storefrontDemo/catalog';
 import { RestaurantTrialLink } from './storefrontDemo/RestaurantTrialLink';
 import './StorefrontShowcase.css';
@@ -56,7 +57,15 @@ export function StorefrontShowcase() {
       <div className="gx-storefronts__inner">
         <div className="gx-storefronts__header">
           <h2 id={headingId}>Quatro cozinhas, <em>quatro cardápios.</em></h2>
-          <p>Experimente um pedido com dados fictícios, da sacola à entrega. Para começar seu teste gratuito, escolha uma vitrine e ative seu restaurante. Já no cadastro, você pode fotografar seu cardápio e conferir os produtos que vão entrar na sua loja.</p>
+          <p>Escolha um cardápio e experimente fazer um pedido, da sacola à entrega. As quatro vitrines usam dados fictícios.</p>
+        </div>
+        <div className="gx-storefronts__signup">
+          <Store className="gx-storefronts__signup-icon" size={28} aria-hidden="true" />
+          <div>
+            <h3>Seu restaurante já pode começar o cadastro</h3>
+            <p>Monte seu cardápio, escolha um plano e pague a primeira mensalidade. Depois, solicite a abertura. Assim que a equipe aprovar, você pode começar a vender.</p>
+          </div>
+          <a href={RESTAURANT_TRIAL_PATH}>Cadastrar meu restaurante <ArrowRight size={18} aria-hidden="true" /></a>
         </div>
         <ul className="gx-storefronts__list">
           {storefronts.map((store) => (

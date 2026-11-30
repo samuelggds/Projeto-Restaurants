@@ -15,6 +15,7 @@ import { deliverSalesLeadEmails } from '../modules/salesLeads/services/SalesLead
 import { drainCommercialWhatsapp } from '../modules/salesLeads/services/CommercialWhatsappService.js';
 import { drainAiImageJobs } from '../modules/aiSupport/services/AiImageBatchJobService.js';
 import { cleanExpiredTrialMenuImages } from '../modules/restaurants/services/trialSignupMenuStore.js';
+import { drainSignupRefunds } from '../modules/restaurants/services/signupPaymentService.js';
 
 type Environment = Record<string, string | undefined>;
 
@@ -47,6 +48,17 @@ export function createJobDefinitions(env: Environment = process.env): JobDefinit
   );
 
   return [
+    {
+      key: 'restaurant-signup.refunds',
+      description: 'Reembolso da primeira mensalidade em solicitações recusadas',
+      runtime: 'worker',
+      schedule: { kind: 'interval', intervalMs: 30_000 },
+      leaseDurationMs: 120_000,
+      successCooldownMs: 15_000,
+      failureBackoffMs: 30_000,
+      runOnStart: true,
+      execute: drainSignupRefunds,
+    },
     {
       key: 'restaurant-trials.menu-image-cleanup',
       description: 'Remoção das fotos de cadastros expirados',

@@ -4,6 +4,7 @@ import LoginController from '../controllers/LoginController.js';
 import GoogleAuthController from '../controllers/GoogleAuthController.js';
 import MeController from '../controllers/MeController.js';
 import { authMiddleware } from '../../../middlewares/authMiddleware.js';
+import { adminMiddleware } from '../../../middlewares/adminMiddleware.js';
 import UpdatePasswordController from '../controllers/UpdatePasswordController.js';
 import UpdateProfileController from '../controllers/UpdateProfileController.js';
 import DeactivateUserController from '../controllers/DeactivateUserController.js';
@@ -16,6 +17,7 @@ import VerifyLoginMfaController from '../controllers/VerifyLoginMfaController.js
 import ResendLoginMfaController from '../controllers/ResendLoginMfaController.js';
 import SelectLoginMfaChannelController from '../controllers/SelectLoginMfaChannelController.js';
 import ClaimEmployeeOnboardingController from '../controllers/ClaimEmployeeOnboardingController.js';
+import { claimAdminWelcomeVideo } from '../controllers/claimAdminWelcomeVideo.js';
 import UpdateMfaPreferenceController from '../controllers/UpdateMfaPreferenceController.js';
 import TotpEnrollmentController from '../controllers/TotpEnrollmentController.js';
 import VerifyEmailController from '../controllers/VerifyEmailController.js';
@@ -108,6 +110,8 @@ router.post('/login/resend-2fa', loginRateLimitMiddleware, (req, res) => {
 router.post('/employee-onboarding/claim', authMiddleware, (req, res) => {
   ClaimEmployeeOnboardingController.handle(req, res);
 });
+
+router.post('/admin-welcome/claim', authMiddleware, adminMiddleware, claimAdminWelcomeVideo);
 
 router.get('/google/client-id', (req, res) => {
   const singleClientId = String(process.env.GOOGLE_CLIENT_ID || '').trim();

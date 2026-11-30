@@ -16,3 +16,10 @@ it('accepts only HTTPS Mercado Pago checkout URLs', () => {
   ])
     expect(isValidPaymentLink(url)).toBe(false);
 });
+
+it('permite sandbox somente para o checkout que pede esse ambiente', () => {
+  const url = 'https://sandbox.mercadopago.com.br/checkout/v1/redirect?pref_id=example';
+  expect(isValidPaymentLink(url)).toBe(false);
+  expect(isValidPaymentLink(url, true)).toBe(true);
+  expect(isValidPaymentLink(url.replace('.com.br', '.com.br.exemplo.invalid'), true)).toBe(false);
+});

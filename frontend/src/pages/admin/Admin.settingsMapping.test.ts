@@ -8,6 +8,17 @@ import {
 } from './Admin';
 
 describe('mapeamento das configurações administrativas', () => {
+  it('preserva fotos iniciais ao salvar e aceita trocar ou retirar as imagens da marca', () => {
+    const logo = '/cardapio-inicial/espresso.webp';
+    const cover = '/marketing-vitrines/hero-restaurantes-1440.webp';
+    const original = mapSettingsFromApi({ restaurant: { name: 'Café do Centro', logo, coverImage: cover } });
+    expect(mapSettingsToApi(original)).toMatchObject({ restaurantLogo: logo, restaurantCoverImage: cover });
+    const newLogo = 'data:image/webp;base64,UklGRg==';
+    expect(mapSettingsToApi({ ...original, logoUrl: newLogo, coverImageUrl: '' })).toMatchObject({
+      restaurantLogo: newLogo, restaurantCoverImage: '',
+    });
+  });
+
   it('mantém QR Code como padrão e preserva a preferência de atendimento no ciclo da API', () => {
     expect(mapSettingsFromApi({ restaurant: {} }).inPersonServiceMode).toBe('QR_ONLY');
     expect(mapSettingsFromApi({ inPersonServiceMode: 'INVALID' }).inPersonServiceMode).toBe('QR_ONLY');

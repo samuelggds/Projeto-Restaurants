@@ -387,6 +387,7 @@ export type EmployeeFormPayload = Omit<Employee, 'id'> & {
 };
 
 export type AdminPageProps = {
+  welcomeAccountKey?: string;
   initialArea?: Exclude<AdminSection, 'help'>;
   initialSettings?: AdminSettings;
   restaurantSlug?: string;

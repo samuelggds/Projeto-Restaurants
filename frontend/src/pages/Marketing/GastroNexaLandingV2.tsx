@@ -11,7 +11,6 @@ import { RestaurantTeamPanels } from './landing/RestaurantTeamPanels';
 import './landing/RestaurantCampaign.css';
 import './landing/RestaurantCommercial.css';
 
-type PlanCode = 'BASICO' | 'PREMIUM' | 'GESTAO_TOTAL' | 'UNDECIDED';
 type MountTargets = { hero: Element; roles: Element; plans: Element; demo: Element };
 
 // Keep the dangerouslySetInnerHTML prop referentially stable. React updates
@@ -21,7 +20,6 @@ const stableApprovedMarkup = { __html: approvedLandingMarkup };
 
 export default function GastroNexaLandingV2() {
   const [mounts, setMounts] = useState<MountTargets | null>(null);
-  const [initialPlan, setInitialPlan] = useState<PlanCode>('UNDECIDED');
 
   useEffect(() => {
     document.title = 'GastroNexa | Cardápio digital, pedidos e gestão';
@@ -89,13 +87,13 @@ export default function GastroNexaLandingV2() {
       {mounts
         ? createPortal(
             <RestaurantCampaignHero showcase={<StorefrontShowcase />}>
-              <SalesContactForm initialPlan={initialPlan} onPlanChange={setInitialPlan} />
+              <SalesContactForm />
             </RestaurantCampaignHero>,
             mounts.hero,
           )
         : null}
       {mounts
-        ? createPortal(<ApprovedMarketingPlans onSelectPlan={setInitialPlan} />, mounts.plans)
+        ? createPortal(<ApprovedMarketingPlans />, mounts.plans)
         : null}
       {mounts ? createPortal(<GastroNexaInteractiveDemo />, mounts.demo) : null}
       {mounts ? createPortal(<RestaurantTeamPanels />, mounts.roles) : null}

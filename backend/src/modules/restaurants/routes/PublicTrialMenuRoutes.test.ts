@@ -12,12 +12,10 @@ test('a API de cadastro exige o código para IA, separa tokens e impede campos d
   const previousSecret = process.env.JWT_SECRET;
   process.env.JWT_SECRET = 'verified-trial-menu-route-tests-only';
   t.after(() => { if (previousSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previousSecret; });
-  let enabled = true;
   let exists = false;
   for (const [model, method, replacement] of [
-    [prisma.platformSettings, 'findUnique', async () => ({ allowRestaurantSignup: enabled, requireManualApproval: false })],
     [prisma.user, 'findFirst', async () => exists ? { id: 1 } : null],
-    [prisma.restaurant, 'findUnique', async () => null],
+    [prisma.restaurant, 'findFirst', async () => null],
   ] as const) {
     const original = Reflect.get(model, method);
     Reflect.set(model, method, replacement);
@@ -48,14 +46,11 @@ test('a API de cadastro exige o código para IA, separa tokens e impede campos d
   assert.equal((await post('menu-image', { menuToken: challenge, name: 'Pudim' })).status, 401);
   assert.equal((await post('menu-preview', { menuToken: challenge, photoMode: 'menu', imageDataUrl: 'x' })).status, 401);
   const basePayload = { email, menuToken, ownerName: 'Maria Lima', restaurantName: 'Doceria da Maria', category: 'DOCERIA',
-    password: 'DoceAbobora6!', whatsapp: '11999999999', plan: 'BASICO', quotedMonthlyFee: 79.9, quotedTrialDays: 5 };
+    password: 'DoceAbobora6!', whatsapp: '11999999999', plan: 'BASICO', quotedMonthlyFee: 79.9 };
   const item = { name: 'Pudim', description: '', category: 'Doces', price: 7.9 };
   assert.equal((await post('activate', { ...basePayload, menuItems: [{ ...item, image: 'https://example.test/externa.jpg' }] })).status, 400);
   assert.equal((await post('activate', { ...basePayload, menuItems: [{ ...item, price: 0.001 }] })).status, 400);
   assert.equal((await post('activate', { ...basePayload, email: 'outro@example.test' })).status, 401);
-  enabled = false;
-  assert.equal((await post('menu-image', { menuToken, name: 'Pudim' })).status, 403);
-  enabled = true;
   exists = true;
   assert.equal((await post('menu-preview', { menuToken, imageDataUrl: 'x' })).status, 409);
   const unrelated = issueMenuSession('outra@example.test', '10000000-0000-4000-8000-000000000001');

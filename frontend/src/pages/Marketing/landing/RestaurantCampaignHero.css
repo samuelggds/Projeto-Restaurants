@@ -266,3 +266,5 @@
 @media (prefers-reduced-motion: reduce) {
   .gx-campaign-actions a { transition: none; }
 }
+
+.gx-campaign-tracking { display: inline-block; margin-top: .85rem; color: inherit; text-underline-offset: .2em; }

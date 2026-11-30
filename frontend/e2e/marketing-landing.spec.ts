@@ -115,6 +115,14 @@ for (const viewport of [
     const heroImage = page.getByRole('img', { name: 'Pizza, hambúrguer, açaí e um prato feito brasileiro.' });
     await expect(heroImage).toBeVisible();
 
+    const showcases = page.locator('#vitrines');
+    const registration = showcases.getByRole('link', { name: 'Cadastrar meu restaurante', exact: true });
+    await registration.scrollIntoViewIfNeeded();
+    await expect(registration).toBeInViewport();
+    await expect(registration).toHaveAttribute('href', '/ativar/restaurante');
+    await expect(showcases.getByRole('heading', { name: 'Seu restaurante já pode começar o cadastro' })).toBeVisible();
+    await expect(showcases.getByText(/Assim que a equipe aprovar, você pode começar a vender/)).toBeVisible();
+
     await page.evaluate(() => document.fonts.ready);
     const dimensions = await page.evaluate(() => ({
       viewport: window.innerWidth,
@@ -134,6 +142,15 @@ for (const viewport of [
   });
 }
 
+test('aviso das quatro vitrines abre o cadastro sem exigir que o cliente teste um modelo', async ({ page }) => {
+  await page.route('**/restaurant-trials/availability', route =>
+    route.fulfill({ json: { available: true, manualApproval: true } }));
+  await page.goto('/#vitrines');
+  await page.locator('#vitrines').getByRole('link', { name: 'Cadastrar meu restaurante', exact: true }).click();
+  await expect(page).toHaveURL(/\/ativar\/restaurante$/);
+  await expect(page.getByRole('textbox', { name: 'Nome do restaurante' })).toBeVisible();
+});
+
 test('formulário comercial está disponível imediatamente na capa', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/');
@@ -142,7 +159,7 @@ test('formulário comercial está disponível imediatamente na capa', async ({ p
   await expect(form).toBeVisible();
   await expect(page.getByRole('form', { name: 'Contato comercial' })).toHaveCount(1);
   await expect(hero.getByText('Pedido recebido!')).toBeVisible();
-  await expect(hero.getByRole('link', { name: 'Ativar meu restaurante', exact: true }))
+  await expect(hero.locator('.gx-campaign-cover').getByRole('link', { name: 'Cadastrar meu restaurante', exact: true }))
     .toHaveAttribute('href', '/ativar/restaurante');
   await expect(page.locator('header .brand-name')).toContainText('Gastro');
 });
@@ -173,7 +190,7 @@ test('menu mobile representa a navegação comercial atual', async ({ page }) =>
   }
 });
 
-test('planos utilizam catálogo público real e selecionam interesse',async ({page})=>{
+test('planos utilizam catálogo público real e levam ao cadastro do plano escolhido',async ({page})=>{
  await page.goto('/');
  const section=page.locator('#planos');
  await expect(section.getByRole('heading',{name:'Entrada'})).toBeVisible();
@@ -183,8 +200,9 @@ test('planos utilizam catálogo público real e selecionam interesse',async ({pa
  await expect(section).toContainText('149,90');
  await expect(section).toContainText('Cardápio digital com QR Code de mesa');
  await expect(section).toContainText('Gestão assistida contínua');
- await section.getByRole('link',{name:/Quero o Avançado/}).click();
- await expect(page.getByRole('form',{name:'Contato comercial'}).getByLabel('Plano de interesse')).toHaveValue('PREMIUM');
+ await expect(section.getByRole('link',{name:/Quero o Entrada/})).toHaveAttribute('href', '/ativar/restaurante?plano=BASICO');
+ await expect(section.getByRole('link',{name:/Quero o Avançado/})).toHaveAttribute('href', '/ativar/restaurante?plano=PREMIUM');
+ await expect(section).not.toContainText('dias de teste');
 });
 
 test('galeria, implantação e benefícios aprovados são exibidos',async ({page})=>{
@@ -228,7 +246,7 @@ for (const viewport of [{ width: 440, height: 956 }, { width: 1366, height: 900 
       });
       await opener.click();
       const dialog = page.getByRole('dialog', { name });
-      const activation = dialog.getByRole('link', { name: 'Ativar meu restaurante' });
+      const activation = dialog.getByRole('link', { name: 'Cadastrar meu restaurante' });
       await expect(activation).toBeVisible();
       await expect(activation).toHaveAttribute('href', '/ativar/restaurante?modelo=' + model);
       const menu = dialog.frameLocator('iframe[title="Telas do cliente"]');
@@ -299,7 +317,7 @@ test('um bloqueio do navegador oferece a loja em nova aba e permite reabrir a vi
   const popup = await popupPromise;
   await expect(popup).toHaveURL(/\/vitrine-demo\.html#forno-alto$/);
   await expect(popup.getByRole('heading', { name: 'Forno Alto', level: 1 })).toBeVisible();
-  const activation = popup.getByRole('link', { name: 'Ativar meu restaurante' });
+  const activation = popup.getByRole('link', { name: 'Cadastrar meu restaurante' });
   await expect(activation).toBeInViewport();
   await expect(activation).toHaveAttribute('href', '/ativar/restaurante?modelo=pizzaria');
   await popup.close();
@@ -360,7 +378,7 @@ test('vitrine conclui um pedido fictício com cupom, endereço, Pix e percurso d
   await store.getByRole('button', { name: 'Simular confirmação do Pix' }).click();
   await expect(store.getByText('Pagamento PIX Confirmado!', { exact: true })).toBeVisible();
   const activation = page.getByRole('dialog', { name: 'Braseiro Burger' })
-    .getByRole('link', { name: 'Ativar meu restaurante' });
+    .getByRole('link', { name: 'Cadastrar meu restaurante' });
   await expect(activation).toBeInViewport();
   await store.getByRole('button', { name: 'Acompanhar Pedido' }).click();
   await expect(activation).toHaveAttribute('href', '/ativar/restaurante?modelo=hamburgueria');
@@ -484,9 +502,8 @@ test('formulário preserva dados após falha, repete a chave e confirma recebime
   });
 
   await page.goto('/');
-  await page.getByRole('link', { name: /Quero o Avançado/ }).click();
   const form = page.getByRole('form', { name: 'Contato comercial' });
-  await expect(form.getByLabel('Plano de interesse')).toHaveValue('PREMIUM');
+  await form.getByLabel('Plano de interesse').selectOption('PREMIUM');
   await form.getByLabel('Seu nome', { exact: true }).fill('Joana Silva');
   await form.getByLabel('Nome do restaurante', { exact: true }).fill('Bistrô Teste');
   await form.getByLabel('E-mail', { exact: false }).fill('joana@example.test');

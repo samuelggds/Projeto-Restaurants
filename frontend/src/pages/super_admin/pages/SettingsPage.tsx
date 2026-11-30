@@ -6,6 +6,7 @@ import {
   formatDate,
   normalizeSearch,
   requestErrorMessage,
+  superAdminPath,
   validateSettings,
 } from '../domain/superAdminDomain';
 import { SuperAdminMfaControl } from '../components/SuperAdminMfaControl';
@@ -22,7 +23,7 @@ const categories: {
   { id: 'general', label: 'Geral', keywords: 'identidade dominio idioma moeda ambiente deploy' },
   {
     id: 'subscriptions',
-    label: 'Assinaturas e trial',
+    label: 'Assinaturas',
     keywords: 'cadastro aprovação planos período teste trial',
   },
   { id: 'billing', label: 'Cobranças', keywords: 'faturas receita mensalidade pendente' },
@@ -319,37 +320,12 @@ function SettingsEditor({
             <header>
               <div>
                 <h2>Entrada de restaurantes</h2>
-                <p>Defina como novos restaurantes entram na plataforma.</p>
+                <p>O proprietário paga a primeira mensalidade e solicita a abertura pelo site. A equipe avalia o cadastro antes de liberar a loja.</p>
               </div>
             </header>
-            <div className="line">
-              <span>
-                <strong>Permitir auto cadastro</strong>
-                <small>Exibe o fluxo público de criação de restaurante.</small>
-              </span>
-              <S.Switch
-                $on={draft.allowRestaurantSignup}
-                aria-label="Permitir auto cadastro de restaurantes"
-                aria-checked={draft.allowRestaurantSignup}
-                role="switch"
-                onClick={() => set('allowRestaurantSignup', !draft.allowRestaurantSignup)}
-              />
-            </div>
-            <div className="line">
-              <span>
-                <strong>Exigir aprovação manual</strong>
-                <small>Mantém o novo restaurante aguardando análise antes da liberação.</small>
-              </span>
-              <S.Switch
-                $on={draft.requireManualApproval}
-                aria-label="Exigir aprovação manual"
-                aria-checked={draft.requireManualApproval}
-                role="switch"
-                onClick={() => set('requireManualApproval', !draft.requireManualApproval)}
-              />
-            </div>
+            <a href={superAdminPath('signup-requests')}>Ver solicitações de abertura</a>
             <label>
-              Trial padrão (dias)
+              Dias de teste para cadastros internos
               <input
                 type="number"
                 min={0}
@@ -358,7 +334,7 @@ function SettingsEditor({
                 value={draft.defaultTrialDays}
                 onChange={(event) => set('defaultTrialDays', Number(event.target.value))}
               />
-              <small>Aplicado quando o fluxo não define um período específico no plano.</small>
+              <small>Aplicável apenas aos fluxos internos que oferecem teste.</small>
             </label>
           </S.FormCard>
           <S.FormCard>
@@ -373,7 +349,7 @@ function SettingsEditor({
                 <div className="policy" key={plan.code}>
                   <b>{plan.name}</b>
                   <small>
-                    {plan.trialDays} dia(s) de trial · {plan.restaurantsCount} restaurante(s)
+                    {plan.restaurantsCount} restaurante(s)
                   </small>
                   <output>
                     {plan.active

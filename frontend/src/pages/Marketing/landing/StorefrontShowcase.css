@@ -43,6 +43,41 @@
   line-height: 1.5;
 }
 
+.gx-storefronts__signup {
+  display: flex;
+  align-items: center;
+  gap: 1.15rem;
+  padding: clamp(1rem, 2vw, 1.6rem);
+  margin-top: 2rem;
+  border: 1px solid #dfc6aa;
+  border-radius: 1rem;
+  background: #fffaf1;
+}
+.gx-storefronts__signup-icon { color: #86283a; flex-shrink: 0; }
+.gx-storefronts__signup h3 { margin: 0; font-size: clamp(1.2rem, 2vw, 1.6rem); line-height: 1.2; }
+.gx-storefronts__signup p { margin: .35rem 0 0; max-width: 65ch; color: #65474c; line-height: 1.45; }
+.gx-storefronts__signup a {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: .55rem;
+  min-height: 44px;
+  padding: .65rem 1.15rem;
+  margin-left: auto;
+  border-radius: .75rem;
+  background: #86283a;
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.gx-storefronts__signup a:hover { background: #671c2e; }
+.gx-storefronts__signup a:focus-visible { outline: 3px solid #86283a; outline-offset: 3px; }
+@media (max-width: 700px) {
+  .gx-storefronts__signup { display: grid; grid-template-columns: auto 1fr; gap: .75rem; align-items: start; }
+  .gx-storefronts__signup a { grid-column: 1 / -1; width: 100%; box-sizing: border-box; }
+}
+
 .gx-storefronts__list {
   margin: clamp(1.6rem, 3vw, 3rem) 0 0;
   padding: 0;

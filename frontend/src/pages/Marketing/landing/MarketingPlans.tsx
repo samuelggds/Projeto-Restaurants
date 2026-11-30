@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Check, Clock3, Gift, Globe2, Headphones, Hourglass, Settings2, Sparkles, Store, Wrench } from 'lucide-react';
+import { ArrowUpRight, Check, Gift, Globe2, Headphones, Hourglass, Settings2, Sparkles, Store, Wrench } from 'lucide-react';
 import api from '../../../Services/api';
 import * as S from '../GastroNexaLandingV2.styles';
 import { presentPlanBenefits, type PlanBenefitCategory } from './planBenefitPresentation';
@@ -16,7 +16,6 @@ type PublicPlan = {
   name: string;
   description: string;
   monthlyFee: number;
-  trialDays: number;
   features: string[];
   featured: boolean;
 };
@@ -26,7 +25,6 @@ const fallbackPlans: PublicPlan[] = [
     code: 'BASICO',
     name: 'Básico',
     monthlyFee: 99.9,
-    trialDays: 7,
     description: 'Operação de delivery para restaurantes que estão iniciando na plataforma.',
     features: [
       'Sistema de delivery',
@@ -42,7 +40,6 @@ const fallbackPlans: PublicPlan[] = [
     code: 'PREMIUM',
     name: 'Premium',
     monthlyFee: 199.9,
-    trialDays: 15,
     description: 'Operação completa com implantação inicial assistida para começar pronto.',
     features: [
       'Sistema de delivery',
@@ -59,7 +56,6 @@ const fallbackPlans: PublicPlan[] = [
     code: 'GESTAO_TOTAL',
     name: 'Gestão Total',
     monthlyFee: 299.9,
-    trialDays: 15,
     description: 'Tudo do Premium com gestão contínua sob solicitação da equipe GastroNexa.',
     features: [
       'Tudo do Plano Premium',
@@ -101,13 +97,11 @@ function normalizePlans(value: unknown): PublicPlan[] {
       const code = String(plan.code || '').toUpperCase();
       if (code !== 'BASICO' && code !== 'PREMIUM' && code !== 'GESTAO_TOTAL') return null;
       const monthlyFee = Number(plan.monthlyFee);
-      const trialDays = Number(plan.trialDays);
       return {
         code,
         name: String(plan.name || code),
         description: String(plan.description || ''),
         monthlyFee: Number.isFinite(monthlyFee) ? monthlyFee : 0,
-        trialDays: Number.isInteger(trialDays) && trialDays >= 0 ? trialDays : 0,
         features: Array.isArray(plan.features)
           ? plan.features.map((feature) => String(feature)).filter(Boolean)
           : [],
@@ -161,10 +155,6 @@ export function MarketingPlans({ onSelectPlan }: { onSelectPlan: (plan: PlanInte
             <strong>{formatPrice(plan.monthlyFee)}</strong>
             <small>/mês</small>
           </div>
-          <span className="trial">
-            <Clock3 size={14} />
-            {plan.trialDays > 0 ? `${plan.trialDays} dias de teste` : 'Sem período de teste'}
-          </span>
           <a
             className="plan-cta"
             href="#contato"

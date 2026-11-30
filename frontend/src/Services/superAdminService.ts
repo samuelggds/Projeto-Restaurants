@@ -11,6 +11,14 @@ import type {
 } from '../pages/super_admin/types';
 import type { RestaurantCategory } from '../config/restaurantCategory';
 
+export type SignupReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type SignupApplication = {
+  id: string; status: SignupReviewStatus; restaurantName: string; ownerName: string; email: string; whatsapp: string;
+  category: RestaurantCategory; plan: string; monthlyFee: string; paidAt: string; createdAt: string; decidedAt: string | null;
+  refundStatus: 'PENDING' | 'REFUNDED' | 'FAILED' | null; rejectionReason: string | null;
+};
+type SignupDecision = { decision: 'APPROVED' } | { decision: 'REJECTED'; reason: string };
+
 export interface CreateRestaurantInput {
   plan: string;
   restaurant: {
@@ -142,6 +150,19 @@ class SuperAdminService {
       signal,
     });
     return response.data;
+  }
+
+  async listSignupRequests(status: SignupReviewStatus, cursor?: string, signal?: AbortSignal) {
+    const response = await api.get<{requests: SignupApplication[]; nextCursor: string | null}>('/super-admin/signup-requests', { params: { status, cursor }, signal });
+    return response.data;
+  }
+
+  async decideSignup(id: string, review: SignupDecision) {
+    await api.patch('/super-admin/signup-requests/' + id, review, { skipBaseUrlFallback: true });
+  }
+
+  async retrySignupRefund(id: string) {
+    await api.post('/super-admin/signup-requests/' + id + '/refund-retry', {}, { skipBaseUrlFallback: true });
   }
 
   async reviewLalamoveOnboarding(restaurantId: number, input: {

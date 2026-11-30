@@ -116,7 +116,13 @@ app.use((_req, res, next) => {
 app.use(platformMaintenanceMiddleware);
 
 app.use('/restaurant-trials/menu-preview', express.json({ limit: '2504kb' }));
-app.use(express.json({ limit: process.env.MAX_JSON_BODY_SIZE || '1mb' }));
+const defaultJsonBody = express.json({ limit: process.env.MAX_JSON_BODY_SIZE || '1mb' });
+app.use((req, res, next) => {
+  // Authenticated settings writes parse both restaurant photos together after the admin check.
+  if ((req.method === 'POST' && /^\/settings\/?$/iu.test(req.path)) ||
+      (req.method === 'PUT' && /^\/settings\/\d+\/?$/iu.test(req.path))) return next();
+  return defaultJsonBody(req, res, next);
+});
 app.use(express.urlencoded({ extended: true }));
 
 app.use('/auth', authRateLimit);

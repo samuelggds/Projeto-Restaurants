@@ -3,10 +3,15 @@ const MAX_INPUT_BYTES = 5 * 1024 * 1024;
 // Mantém o JSON completo abaixo do limite padrão de 1 MB do backend.
 export const PERSISTENT_IMAGE_MAX_DATA_URL_LENGTH = 700_000;
 
+export function isBundledRestaurantPhoto(source: string) {
+  return source === '/marketing-vitrines/hero-restaurantes-1440.webp' ||
+    /^\/(?:cardapio-inicial|marketing-vitrines\/cardapios|demo)\/[a-z0-9-]+\.webp$/u.test(source);
+}
+
 export function isPersistentImageSource(value: unknown) {
   const source = String(value || '').trim();
   return /^https?:\/\//i.test(source) || /^data:image\/(jpeg|png|webp);base64,/i.test(source)
-    || /^\/(?:cardapio-inicial|marketing-vitrines\/cardapios|demo)\/[a-z0-9-]+\.webp$/u.test(source);
+    || isBundledRestaurantPhoto(source);
 }
 
 function readBlobAsDataUrl(blob: Blob) {

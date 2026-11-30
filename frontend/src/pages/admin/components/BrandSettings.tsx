@@ -71,12 +71,12 @@ export function BrandSettings({
       <S.Card>
         <S.LogoCard>
           <div className="copy">
-            <h2>Logotipo do restaurante</h2>
-            <p>Esse logotipo será exibido no site, cardápio digital e materiais de comunicação.</p>
+            <h2>Foto de perfil do restaurante</h2>
+            <p>Esta imagem identifica a loja no cardápio digital. Você pode usar uma foto ou o seu logotipo.</p>
           </div>
           <div className="logo">
             {settings.logoUrl ? (
-              <img src={settings.logoUrl} alt="Logo" />
+              <img src={settings.logoUrl} alt="Foto de perfil do restaurante" />
             ) : (
               createRestaurantMonogram(settings.restaurantName)
             )}
@@ -87,13 +87,16 @@ export function BrandSettings({
               ref={logoInput}
               type="file"
               accept="image/jpeg,image/png,image/webp"
-              aria-label="Selecionar logotipo do restaurante"
+              aria-label="Selecionar foto de perfil do restaurante"
               onChange={onLogoChange}
             />
             <button type="button" onClick={() => logoInput.current?.click()}>
               <Upload />
-              Trocar imagem da marca
+              Trocar foto de perfil
             </button>
+            {settings.logoUrl && (
+              <button type="button" onClick={() => update('logoUrl', '')}>Remover foto de perfil</button>
+            )}
             <small>
               Recomendado: 1600 × 1200 px ou maior,
               <br />
@@ -105,15 +108,12 @@ export function BrandSettings({
       <S.Card>
         <S.LogoCard>
           <div className="copy">
-            <h2>Imagem de capa do acesso</h2>
-            <p>
-              Composição quadrada preparada para preencher a metade das telas de acesso sem ampliar
-              demais a marca.
-            </p>
+            <h2>Capa do cardápio</h2>
+            <p>Esta foto aparece no topo do cardápio e na tela de acesso da loja. Prefira uma imagem horizontal.</p>
           </div>
           <div className="logo">
             {settings.coverImageUrl ? (
-              <img src={settings.coverImageUrl} alt="Capa do acesso" />
+              <img src={settings.coverImageUrl} alt="Capa do cardápio" />
             ) : (
               <ImagePlus />
             )}
@@ -131,6 +131,11 @@ export function BrandSettings({
               <Upload />
               Trocar imagem de capa
             </button>
+            {settings.coverImageUrl && (
+              <button type="button" disabled={isEnhancingCover} onClick={() => update('coverImageUrl', '')}>
+                Remover capa
+              </button>
+            )}
             <button
               type="button"
               disabled={!settings.coverImageUrl || isEnhancingCover}

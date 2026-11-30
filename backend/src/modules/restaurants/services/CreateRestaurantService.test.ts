@@ -10,6 +10,7 @@ import subscriptionRepository from '../../subscription/repositories/Subscription
 import platformPlanCatalogService from '../../billing/services/PlatformPlanCatalogService.js';
 import { addBusinessDays } from '../../billing/utils/dateUtils.js';
 import createRestaurantService from './CreateRestaurantService.js';
+import { initialStorefronts } from './initialStorefronts.js';
 
 const originals = {
   transaction: prisma.$transaction,
@@ -170,6 +171,7 @@ test('o teste público provisiona o dono verificado, portal, loja fechada e card
     platformSettings: { findUnique: async () => ({ allowRestaurantSignup: true, requireManualApproval: requiresApproval }) },
     $queryRaw: async (_query, tenantId) => { assert.equal(tenantId, '51'); return []; },
     restaurantSettings: { create: async ({ data }) => { writes.settings = data; } },
+    banner: { createMany: async ({ data }) => { writes.banners = data; } },
     auditLog: { create: async ({ data }) => { writes.portal = data; return { id: 89 }; } },
     category: { create: async ({ data }) => { assert.equal(data.restaurantId, 51); return { id: ++categories }; } },
     product: { createMany: async ({ data }) => { writes.products = data; } },
@@ -195,6 +197,10 @@ test('o teste público provisiona o dono verificado, portal, loja fechada e card
   );
   assert.deepEqual(writes, {});
   const result = await createRestaurantService.createVerifiedOwnerTrial(payload, trial);
+  const storefront = initialStorefronts.PADARIA;
+  assert.equal(result.restaurant.logo, storefront.logo);
+  assert.equal(result.restaurant.coverImage, storefront.coverImage);
+  assert.deepEqual(writes.banners, storefront.banners.map((banner) => ({ ...banner, restaurantId: 51 })));
   assert.equal(writes.owner.emailVerifiedAt instanceof Date, true);
   assert.equal(writes.owner.mustChangePassword, false);
   assert.equal(writes.owner.role, 'ADMIN');
