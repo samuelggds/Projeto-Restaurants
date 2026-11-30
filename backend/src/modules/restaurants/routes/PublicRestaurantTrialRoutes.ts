@@ -5,6 +5,7 @@ import publicRestaurantTrialService, { trialActivationSchema } from '../services
 import { trialChallengeSchema, trialVerificationSchema, TrialSignupError } from '../services/trialSignupCredentials.js';
 import { generateTrialMenuImage, previewTrialMenu, trialGenerateSchema, trialPreviewSchema } from '../services/PublicTrialMenuService.js';
 import { TrialMenuMediaError } from '../services/trialMenuMedia.js';
+import { MAX_SIGNUP_MENU_ITEMS } from '../services/trialSignupMenuStore.js';
 import { signupStatus, verifiedSignupEmail } from '../services/signupStatus.js';
 import { reconcileSignupPayment, submitExistingSignup } from '../services/signupPaymentService.js';
 import { authenticateMercadoPagoWebhook } from '../../payments/providers/mercadoPagoWebhookSignature.js';
@@ -33,7 +34,7 @@ router.use((_req, res, next) => {
   next();
 });
 const accessLimit = rateLimit({ ...distributedRateLimitOptions('restaurant-trials-ip'), ...limiterOptions, limit: 20 });
-const mediaLimit = rateLimit({ ...distributedRateLimitOptions('restaurant-trial-media-ip'), ...limiterOptions, limit: 60 });
+const mediaLimit = rateLimit({ ...distributedRateLimitOptions('restaurant-trial-media-ip'), ...limiterOptions, limit: MAX_SIGNUP_MENU_ITEMS + 6 });
 const verifyLimit = perEmailLimit('restaurant-trial-email-attempts', 8, true);
 
 router.post('/status', accessLimit, verifyLimit, async (req, res) => res.json(await signupStatus(verifiedSignupEmail(req.body))));

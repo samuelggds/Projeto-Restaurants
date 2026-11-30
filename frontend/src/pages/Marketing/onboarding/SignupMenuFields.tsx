@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Camera, ImagePlus, Plus, Sparkles } from 'lucide-react';
-import type { SignupMenu } from './useSignupMenu';
+import { MAX_SIGNUP_PRODUCTS, type SignupMenu } from './useSignupMenu';
 
 export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; review?: boolean }) {
   const [mode, setMode] = useState<'menu' | 'product'>('menu');
   const missingPhotos = menu.items.filter((item) => !item.image && item.name.trim());
   const pendingPhotos = menu.files.filter((file) => !file.processed);
+  const pages = menu.files.filter((file) => file.mode === 'menu').map((file) => file.id);
   const blocked = Boolean(menu.job);
   const accept = 'image/jpeg,image/png,image/webp';
 
@@ -18,7 +19,7 @@ export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; r
       <p>
         {review
           ? 'Confira os nomes, descrições e preços. Os produtos abaixo vão compor o cardápio do seu restaurante.'
-          : 'Envie uma foto de cada página do cardápio ou dos seus pratos. Depois de confirmar seu e-mail, você revisa os produtos e pode gerar fotos com IA. Se preferir, comece com o modelo do seu tipo de restaurante.'}
+          : 'Escolha as fotos na galeria ou use a câmera. Envie a frente, o verso e as páginas adicionais em ordem. Você também pode enviar fotos dos pratos. Após confirmar seu e-mail, a IA lê os produtos, aproveita as fotos originais e gera as que faltarem.'}
       </p>
       <fieldset className="gx-trial__fields" disabled={blocked}>
         <label>
@@ -62,23 +63,44 @@ export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; r
         <span className="gx-trial__hint">JPG, PNG ou WebP, até 5 MB por foto.</span>
         {menu.files.length > 0 && (
           <ul className="gx-signup-menu__files">
-            {menu.files.map(({ id, file, processed }) => (
-              <li key={id}>
-                <span>
-                  {file.name}
-                  {processed && ' · Leitura concluída'}
-                </span>
-                {!processed && (
-                  <button
-                    type="button"
-                    onClick={() => menu.removeFile(id)}
-                    aria-label={`Remover ${file.name}`}
-                  >
-                    Remover
-                  </button>
-                )}
-              </li>
-            ))}
+            {menu.files.map(({ id, file, processed, result, error, mode }) => {
+              const page = pages.indexOf(id) + 1;
+              const label =
+                mode === 'product'
+                  ? 'Foto de produto'
+                  : page === 1
+                    ? 'Frente · Página 1'
+                    : page === 2
+                      ? 'Verso · Página 2'
+                      : `Página ${page}`;
+              return (
+                <li key={id}>
+                  <span>
+                    <strong>{label}</strong> · {file.name}
+                    {' · '}
+                    {error || result || 'Aguardando leitura'}
+                  </span>
+                  {error && menu.session && (
+                    <button
+                      type="button"
+                      aria-label={`Tentar ler ${file.name} novamente`}
+                      onClick={() => menu.readFiles(menu.session!, id)}
+                    >
+                      Tentar novamente
+                    </button>
+                  )}
+                  {!processed && (
+                    <button
+                      type="button"
+                      onClick={() => menu.removeFile(id)}
+                      aria-label={`Remover ${file.name}`}
+                    >
+                      Remover
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
         {review && pendingPhotos.length > 0 && menu.session && (
@@ -86,105 +108,155 @@ export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; r
             Ler fotos pendentes
           </button>
         )}
-        {menu.items.map((item, index) => (
-          <div
-            key={item.id}
-            className="gx-signup-menu__product"
-            role="group"
-            aria-label={`Produto ${index + 1}`}
-          >
-            <div className="gx-signup-menu__item-title">
-              <strong>Produto {index + 1}</strong>
-              <button
-                type="button"
-                onClick={() => menu.removeProduct(item.id)}
-                aria-label={`Remover produto ${index + 1}`}
-              >
-                Remover
-              </button>
-            </div>
-            {item.image && (
-              <figure>
-                <img src={item.image} alt={item.name || 'Produto do cardápio'} />
-                {item.generated && <figcaption>Foto ilustrativa gerada por IA</figcaption>}
-              </figure>
-            )}
-            <label>
-              Nome do produto
-              <input
-                name={`itemName-${index}`}
-                value={item.name}
-                maxLength={160}
-                required={review}
-                onChange={(e) => menu.edit(item.id, { name: e.target.value })}
-              />
-            </label>
-            <label>
-              Descrição do produto
-              <textarea
-                value={item.description}
-                name={`itemDescription-${index}`}
-                maxLength={1000}
-                placeholder="Ingredientes, porção e apresentação"
-                onChange={(e) => menu.edit(item.id, { description: e.target.value })}
-              />
-            </label>
-            <div className="gx-trial__pair">
-              <label>
-                Categoria do produto
+        {menu.selection && review && (
+          <fieldset className="gx-trial__fields">
+            <legend>Escolha os produtos do seu cardápio</legend>
+            <p>
+              Você importou {menu.items.length} produtos. Marque até {MAX_SIGNUP_PRODUCTS} para
+              cadastrar. As fotos que faltarem serão geradas depois de confirmar.
+            </p>
+            <strong>
+              {menu.selection.size} de {MAX_SIGNUP_PRODUCTS} selecionados
+            </strong>
+            {menu.items.map((item) => (
+              <label className="gx-trial__agree" key={item.id}>
                 <input
-                  value={item.category}
-                  name={`itemCategory-${index}`}
-                  maxLength={120}
-                  required={review}
-                  onChange={(e) => menu.edit(item.id, { category: e.target.value })}
-                />
-              </label>
-              <label>
-                Preço em reais
-                <input
-                  type="number"
-                  name={`itemPrice-${index}`}
-                  value={item.price ?? ''}
-                  min="0.01"
-                  max="100000"
-                  step="0.01"
-                  required={review}
-                  onChange={(e) =>
-                    menu.edit(item.id, {
-                      price: Number.isFinite(e.target.valueAsNumber)
-                        ? e.target.valueAsNumber
-                        : null,
-                    })
+                  type="checkbox"
+                  checked={menu.selection!.has(item.id)}
+                  disabled={
+                    !menu.selection!.has(item.id) && menu.selection!.size >= MAX_SIGNUP_PRODUCTS
                   }
+                  onChange={() => menu.toggleSelection(item.id)}
+                />
+                <span>
+                  {item.name} · {item.category}
+                  {item.description && ' · ' + item.description}
+                  {' · '}
+                  {item.price == null
+                    ? 'Preço a revisar'
+                    : item.price.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                </span>
+              </label>
+            ))}
+            <button type="button" disabled={!menu.selection.size} onClick={menu.confirmSelection}>
+              Confirmar seleção
+            </button>
+          </fieldset>
+        )}
+        {!(review && menu.selection) &&
+          menu.items.map((item, index) => (
+            <div
+              key={item.id}
+              className="gx-signup-menu__product"
+              role="group"
+              aria-label={`Produto ${index + 1}`}
+            >
+              <div className="gx-signup-menu__item-title">
+                <strong>Produto {index + 1}</strong>
+                <button
+                  type="button"
+                  onClick={() => menu.removeProduct(item.id)}
+                  aria-label={`Remover produto ${index + 1}`}
+                >
+                  Remover
+                </button>
+              </div>
+              {item.image && (
+                <figure>
+                  <img src={item.image} alt={item.name || 'Produto do cardápio'} />
+                  <figcaption>
+                    {item.generated ? 'Foto ilustrativa gerada por IA' : 'Foto original'}
+                  </figcaption>
+                </figure>
+              )}
+              <label>
+                Nome do produto
+                <input
+                  name={`itemName-${index}`}
+                  value={item.name}
+                  maxLength={160}
+                  required={review}
+                  onChange={(e) => menu.edit(item.id, { name: e.target.value })}
                 />
               </label>
+              <label>
+                Descrição do produto
+                <textarea
+                  value={item.description}
+                  name={`itemDescription-${index}`}
+                  maxLength={1000}
+                  placeholder="Ingredientes, porção e apresentação"
+                  onChange={(e) => menu.edit(item.id, { description: e.target.value })}
+                />
+              </label>
+              <div className="gx-trial__pair">
+                <label>
+                  Categoria do produto
+                  <input
+                    value={item.category}
+                    name={`itemCategory-${index}`}
+                    maxLength={120}
+                    required={review}
+                    onChange={(e) => menu.edit(item.id, { category: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Preço em reais
+                  <input
+                    type="number"
+                    name={`itemPrice-${index}`}
+                    value={item.price ?? ''}
+                    min="0.01"
+                    max="100000"
+                    step="0.01"
+                    required={review}
+                    onChange={(e) =>
+                      menu.edit(item.id, {
+                        price: Number.isFinite(e.target.valueAsNumber)
+                          ? e.target.valueAsNumber
+                          : null,
+                      })
+                    }
+                  />
+                </label>
+              </div>
+              {review && (
+                <>
+                  {item.imageError ? (
+                    <p role="alert">{item.imageError}</p>
+                  ) : (
+                    !item.image && <span>Foto pendente</span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!item.name.trim()}
+                    onClick={() => menu.generate([item])}
+                  >
+                    <Sparkles size={16} aria-hidden="true" />{' '}
+                    {item.image ? 'Refazer foto com IA' : 'Gerar foto com IA'}
+                  </button>
+                  {item.image && (
+                    <button
+                      type="button"
+                      onClick={() => menu.edit(item.id, { imageId: null, image: null })}
+                    >
+                      Retirar foto do produto
+                    </button>
+                  )}
+                </>
+              )}
             </div>
-            {review &&
-              (!item.image ? (
-                <button
-                  type="button"
-                  disabled={!item.name.trim()}
-                  onClick={() => menu.generate([item])}
-                >
-                  <Sparkles size={16} aria-hidden="true" /> Gerar foto com IA
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => menu.edit(item.id, { imageId: null, image: null })}
-                >
-                  Retirar foto do produto
-                </button>
-              ))}
-          </div>
-        ))}
+          ))}
         <div className="gx-signup-menu__actions">
-          <button type="button" disabled={menu.items.length >= 100} onClick={menu.addProduct}>
+          <button
+            type="button"
+            disabled={menu.items.length >= MAX_SIGNUP_PRODUCTS}
+            onClick={menu.addProduct}
+          >
             <Plus size={17} aria-hidden="true" />
             {review || menu.items.length ? 'Adicionar produto' : 'Digitar meus produtos'}
           </button>
-          {review && missingPhotos.length > 1 && (
+          {review && !menu.selection && missingPhotos.length > 1 && (
             <button type="button" onClick={() => menu.generate(missingPhotos)}>
               <Sparkles size={17} aria-hidden="true" /> Gerar todas as fotos que faltam (
               {missingPhotos.length})

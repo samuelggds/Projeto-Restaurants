@@ -63,6 +63,7 @@ export async function runBudgetedAi<T extends UsageResult>(input: BudgetedReques
 
 export function textRequestBudget(
   params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
+  maxAllowedOutput: 8192 | 16384 = 8192,
 ) {
   let inputTokens = 1024;
   let imageCount = 0;
@@ -88,7 +89,7 @@ export function textRequestBudget(
     throw new Error('Entrada excede o orçamento permitido para esta operação de IA.');
   }
   const maxOutput = params.max_completion_tokens ?? 4096;
-  if (!Number.isInteger(maxOutput) || maxOutput < 1 || maxOutput > 8192)
+  if (!Number.isInteger(maxOutput) || maxOutput < 1 || maxOutput > maxAllowedOutput)
     throw new Error('Limite de saída de IA inválido.');
   return calculateTextUsageCostUsd(params.model, {
     prompt_tokens: inputTokens,

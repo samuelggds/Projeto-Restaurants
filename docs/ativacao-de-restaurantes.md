@@ -18,7 +18,11 @@ O teste começa no instante em que o superadministrador aprova a abertura. A con
 
 ## Cardápio e avisos
 
-A foto do cardápio é opcional. O formulário aceita JPG, PNG e WebP de até 5 MB por arquivo. O proprietário pode aproveitar a foto de um prato, revisar os recortes de uma página do cardápio ou pedir uma imagem ilustrativa gerada a partir do nome e da descrição. As imagens revisadas e selecionadas ficam vinculadas à solicitação até a decisão. A foto de perfil e os banners iniciais vêm de uma biblioteca por categoria.
+As fotos são opcionais. O proprietário pode fotografar a frente e o verso do cardápio, acrescentar páginas ou anexar a foto de um prato. O formulário aceita JPG, PNG e WebP de até 5 MB por arquivo. A leitura começa depois da confirmação do e-mail e reúne os produtos em uma única lista para revisão.
+
+Quando uma foto da página pertence claramente a um produto, o sistema aproveita o recorte. Para os itens sem imagem, a IA usa o nome e a descrição do prato para gerar uma foto ilustrativa. O dono pode corrigir os dados e refazer a foto. Preços ilegíveis ficam em branco para preenchimento. Se uma página estiver cortada ou desfocada, é possível acrescentar outra foto. O dono também pode escolher o cardápio modelo quando preferir começar sem importar produtos.
+
+Ao solicitar o teste, os produtos revisados e suas imagens ficam vinculados ao cadastro. Na aprovação, eles passam a fazer parte do catálogo da loja. A foto de perfil e os banners iniciais vêm da biblioteca da categoria escolhida.
 
 O dono pode autorizar mensagens de WhatsApp no cadastro. Após aprovação, a mensagem traz o cardápio público, a entrada da equipe e o acompanhamento pelo qual o dono confirma o e-mail para entrar no painel privado. O lembrete de mensalidade usa a mesma autorização e verifica se a fatura continua em aberto antes do envio.
 

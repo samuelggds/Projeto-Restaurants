@@ -10,11 +10,12 @@ export const menuProductFields = {
   description: z.string().trim().max(1000),
   category: z.string().trim().min(1).max(120),
 };
+export const MAX_SIGNUP_MENU_ITEMS = 100;
 export const reviewedTrialItemsSchema = z.array(z.strictObject({
   ...menuProductFields,
   price: z.number().positive().max(100000).multipleOf(0.01),
   imageId: z.uuid().nullish(),
-})).min(1).max(100);
+})).min(1).max(MAX_SIGNUP_MENU_ITEMS);
 export type ReviewedTrialMenu = { ownerKey: string; items: z.infer<typeof reviewedTrialItemsSchema>; requestId?: string };
 
 export async function retainRequestedMenuImages(tx: Prisma.TransactionClient, requestId: string, menu: ReviewedTrialMenu) {
@@ -32,7 +33,7 @@ export async function retainRequestedMenuImages(tx: Prisma.TransactionClient, re
 // Fixed 24h windows survive restarts and new OTPs. Every provider attempt counts,
 // including an ambiguous timeout. The transaction rolls both counters back on denial.
 export async function reserveTrialMenuOperation(tx: Prisma.TransactionClient, ownerKey: string, operation: 'read' | 'generate') {
-  const limits = operation === 'read' ? { owner: 6, platform: 240 } : { owner: 24, platform: 120 };
+  const limits = operation === 'read' ? { owner: 6, platform: 240 } : { owner: MAX_SIGNUP_MENU_ITEMS, platform: 120 };
   for (const [scope, limit] of [[ownerKey, limits.owner], ['global', limits.platform]] as const) {
     const key = `trialmenu:${operation}:${scope}`;
     const rows = await tx.$queryRaw<{ totalHits: number }[]>`

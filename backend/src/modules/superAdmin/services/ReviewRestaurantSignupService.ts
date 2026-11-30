@@ -6,6 +6,7 @@ import adminPortalAccess from '../../adminPortal/services/AdminPortalAccessServi
 import { addBillingMonth, invoicePeriodFromDueDate } from '../../billing/utils/billingCycle.js';
 import { addBusinessDays } from '../../billing/utils/dateUtils.js';
 import { initializeRestaurantStorefront } from '../../restaurants/services/initializeRestaurantStorefront.js';
+import { signupEmailInUse } from '../../restaurants/services/signupEmailInUse.js';
 import { initialStorefronts } from '../../restaurants/services/initialStorefronts.js';
 import { queueOwnerWhatsapp } from '../../restaurants/services/ownerWhatsappNotifications.js';
 import { menuOwnerKey, portalKeyFor } from '../../restaurants/services/trialSignupCredentials.js';
@@ -32,10 +33,7 @@ async function openRestaurant(tx: Prisma.TransactionClient, request: RestaurantS
   if (!request.passwordHash) throw conflict('O cadastro está incompleto.');
   const category = restaurantCategorySchema.parse(request.category);
   const branding = initialStorefronts[category];
-  const sameEmail = { equals: request.email, mode: 'insensitive' as const };
-  const existingUser = await tx.user.findFirst({ where: { email: sameEmail }, select: { id: true } });
-  const existingRestaurant = await tx.restaurant.findFirst({ where: { email: sameEmail }, select: { id: true } });
-  if (existingUser || existingRestaurant) throw conflict('Este e-mail já está associado a uma conta.');
+  if (await signupEmailInUse(tx, request.email)) throw conflict('Este e-mail já está associado a uma conta.');
   const stem = request.restaurantName.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
     .replace(/[^a-z0-9]+/gu, '-').slice(0, 42).replace(/^-+|-+$/gu, '') || 'restaurante';
   const restaurant = await tx.restaurant.create({ data: {

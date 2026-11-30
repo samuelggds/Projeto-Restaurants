@@ -8,7 +8,9 @@ vi.mock('../../../Services/api', () => ({
   default: { defaults: { baseURL: 'https://api.example.test', timeout: 15000 } },
 }));
 vi.mock('../../../utils/persistentImage', () => ({
-  createPersistentImageDataUrl: vi.fn(async () => 'data:image/webp;base64,YWJj'),
+  createMenuReadingImage: vi.fn(
+    async (file: File) => 'data:image/webp;base64,' + btoa(file.name.replace(/^copia-/, '')),
+  ),
 }));
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
   true;
@@ -69,7 +71,7 @@ describe('solicitação de teste grátis do restaurante', () => {
   function confirm() {
     fill('code', '123456');
     fill('password', 'Bom!Cardapio2026');
-    container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    field('acceptTerms').click();
     submit();
   }
   function button(label: string) {
@@ -79,11 +81,11 @@ describe('solicitação de teste grátis do restaurante', () => {
     if (!result) throw new Error(`Botão ausente: ${label}`);
     return result;
   }
-  function selectPhoto(type = 'image/jpeg') {
+  function selectPhoto(type = 'image/jpeg', names = ['pagina.jpg']) {
     const input = field('menuPhotos');
     Object.defineProperty(input, 'files', {
       configurable: true,
-      value: [new File(['imagem'], 'pagina.jpg', { type })],
+      value: names.map((name) => new File(['imagem'], name, { type })),
     });
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }
@@ -91,10 +93,17 @@ describe('solicitação de teste grátis do restaurante', () => {
     await startChallenge();
     fill('code', '123456');
     await act(async () => submit());
+    await waitForMenuIdle();
+  }
+  async function waitForMenuIdle() {
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(button('Solicitar teste grátis').disabled).toBe(false);
+    });
   }
   function activateReviewed() {
     fill('password', 'Bom!Cardapio2026');
-    container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    field('acceptTerms').click();
     submit();
   }
   const session = () => ({
@@ -371,6 +380,7 @@ describe('solicitação de teste grátis do restaurante', () => {
       '/restaurant-trials/challenge',
       '/restaurant-trials/menu-session',
       '/restaurant-trials/menu-preview',
+      '/restaurant-trials/menu-image',
     ]);
     expect(field('itemPrice-0').value).toBe('');
     await act(async () => {
@@ -378,7 +388,7 @@ describe('solicitação de teste grátis do restaurante', () => {
       fill('itemPrice-0', '38.90');
       fill('itemName-0', 'Tilápia da casa');
     });
-    await act(async () => button('Gerar foto com IA').click());
+    await act(async () => button('Refazer foto com IA').click());
     expect(post).toHaveBeenCalledWith(
       '/restaurant-trials/menu-image',
       {
@@ -444,6 +454,124 @@ describe('solicitação de teste grátis do restaurante', () => {
     );
   });
 
+  it('usa o modelo após uma falha de leitura somente quando o dono escolhe essa opção', async () => {
+    await render();
+    await act(async () => selectPhoto());
+    await startChallenge();
+    post
+      .mockResolvedValueOnce(session())
+      .mockRejectedValueOnce(new Error('Falha na leitura da foto.'));
+    fill('code', '123456');
+    await act(async () => submit());
+    await waitForMenuIdle();
+    expect(container.textContent).toContain('Falha na leitura da foto.');
+    const template = field('useTemplate') as HTMLInputElement;
+    expect(template.checked).toBe(false);
+    fill('password', 'Bom!Cardapio2026');
+    field('acceptTerms').click();
+    await act(async () => submit());
+    expect(post.mock.calls.some(([path]) => path.endsWith('/requests'))).toBe(false);
+    template.click();
+    await act(async () => submit());
+    expect(container.textContent).toContain('Solicitação recebida');
+    expect(post.mock.calls.map(([path]) => path)).toEqual([
+      '/restaurant-trials/challenge',
+      '/restaurant-trials/menu-session',
+      '/restaurant-trials/menu-preview',
+      '/restaurant-trials/requests',
+    ]);
+    const registration = post.mock.calls.at(-1)?.[1];
+    expect(registration).toMatchObject({
+      email: 'dono@example.test',
+      category: 'HAMBURGUERIA',
+      menuToken: 'sessao-do-cardapio',
+    });
+    expect(registration).not.toHaveProperty('menuItems');
+  });
+
+  it('mantém o modelo indisponível enquanto o e-mail não tiver sido verificado', async () => {
+    await render();
+    await act(async () => selectPhoto());
+    await startChallenge();
+    post.mockRejectedValueOnce(new Error('Código inválido.'));
+    fill('code', '654321');
+    await act(async () => submit());
+    expect(container.querySelector('input[name="useTemplate"]')).toBeNull();
+    expect(post.mock.calls.map(([path]) => path)).toEqual([
+      '/restaurant-trials/challenge',
+      '/restaurant-trials/menu-session',
+    ]);
+  });
+
+  it('limpa o erro de leitura ao editar e permite retomar com o mesmo e-mail confirmado', async () => {
+    await render();
+    await act(async () => selectPhoto());
+    await startChallenge();
+    post
+      .mockResolvedValueOnce(session())
+      .mockRejectedValueOnce(new Error('Falha na leitura anterior.'));
+    fill('code', '123456');
+    await act(async () => submit());
+    await waitForMenuIdle();
+    expect(container.textContent).toContain('Confirmamos o e-mail dono@example.test');
+    expect(container.textContent).toContain('Falha na leitura anterior.');
+    await act(async () => button('Editar dados').click());
+    expect(container.textContent).not.toContain('Falha na leitura anterior.');
+    expect(field('email').value).toBe('dono@example.test');
+    expect(container.textContent).toContain('pagina.jpg');
+    post.mockResolvedValueOnce({ data: { items: [] } });
+    await act(async () => submit());
+    await waitForMenuIdle();
+    expect(container.textContent).toContain('Confirmamos o e-mail dono@example.test');
+    expect(post.mock.calls.filter(([path]) => path.endsWith('/menu-session'))).toHaveLength(1);
+  });
+
+  it('descarta a leitura atrasada durante a edição e só confirma o novo endereço após outro código', async () => {
+    await render();
+    await act(async () => selectPhoto());
+    await startChallenge();
+    let finishFirstRead: () => void = () => {
+      throw new Error('A primeira leitura não começou');
+    };
+    post.mockResolvedValueOnce(session()).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFirstRead = () =>
+            resolve({ data: { items: [{ name: 'Produto da leitura anterior' }] } });
+        }),
+    );
+    fill('code', '123456');
+    await act(async () => submit());
+    await vi.waitFor(() =>
+      expect(post.mock.calls.at(-1)?.[0]).toBe('/restaurant-trials/menu-preview'),
+    );
+    const readSignal = post.mock.calls.at(-1)?.[2]?.signal as AbortSignal;
+    expect(readSignal.aborted).toBe(false);
+    await act(async () => button('Editar dados').click());
+    expect(readSignal.aborted).toBe(true);
+    fill('email', 'outro@example.test');
+    await act(async () => submit());
+    await act(async () => finishFirstRead());
+    expect(container.textContent).toContain(
+      'Enviamos um código de seis dígitos para outro@example.test',
+    );
+    expect(container.textContent).not.toContain('Confirmamos o e-mail');
+    post
+      .mockResolvedValueOnce({ data: { ...session().data, menuToken: 'sessao-nova' } })
+      .mockResolvedValueOnce({ data: { items: [] } });
+    fill('code', '654321');
+    await act(async () => submit());
+    await waitForMenuIdle();
+    expect(post).toHaveBeenCalledWith(
+      '/restaurant-trials/menu-session',
+      { email: 'outro@example.test', challenge: 'teste', code: '654321' },
+      expect.anything(),
+    );
+    expect(container.textContent).toContain('Confirmamos o e-mail outro@example.test');
+    expect(container.querySelector('input[name="itemName-0"]')).toBeNull();
+    expect(post.mock.calls.filter(([path]) => path.endsWith('/menu-preview'))).toHaveLength(2);
+  });
+
   it('a geração em lote preserva a foto original e os resultados recebidos se o limite for atingido', async () => {
     await render();
     await act(async () => selectPhoto());
@@ -476,7 +604,6 @@ describe('solicitação de teste grátis do restaurante', () => {
       return { data: verified };
     });
     await verifyMenu();
-    await act(async () => button('Gerar todas as fotos que faltam (2)').click());
     expect(post.mock.calls.filter(([path]) => path.endsWith('/menu-image'))).toHaveLength(2);
     expect(container.textContent).toContain('Limite de fotos atingido.');
     await act(async () => activateReviewed());
@@ -487,6 +614,152 @@ describe('solicitação de teste grátis do restaurante', () => {
       'foto-real',
       'foto-prato',
       null,
+    ]);
+  });
+
+  it('lê frente e verso antes de gerar fotos, ignora página repetida e conserva tamanhos e receitas diferentes', async () => {
+    await render();
+    await act(async () =>
+      selectPhoto('image/jpeg', ['frente.jpg', 'verso.jpg', 'copia-frente.jpg']),
+    );
+    for (const label of ['Frente · Página 1', 'Verso · Página 2', 'Página 3'])
+      expect(container.textContent).toContain(label);
+    await startChallenge();
+    const item = {
+      name: 'Pizza',
+      description: 'Queijo, média',
+      category: 'Pizzas',
+      price: 36,
+      image: null,
+      imageId: null,
+    };
+    const grande = { ...item, description: 'Queijo, grande', price: 49 };
+    const original = {
+      ...item,
+      name: ' PIZZA ',
+      image: '/pizza-original.webp',
+      imageId: 'foto-original',
+    };
+    post
+      .mockResolvedValueOnce(session())
+      .mockResolvedValueOnce({ data: { items: [item, grande] } })
+      .mockResolvedValueOnce({
+        data: {
+          items: [original, { ...grande, description: 'Queijo e alho, grande', price: null }],
+        },
+      })
+      .mockResolvedValueOnce({ data: { image: '/grande.webp', imageId: 'foto-grande' } })
+      .mockResolvedValueOnce({ data: { image: '/alho.webp', imageId: 'foto-alho' } });
+    fill('code', '123456');
+    await act(async () => submit());
+    await waitForMenuIdle();
+    expect(post.mock.calls.map(([url]) => url.split('/').at(-1))).toEqual([
+      'challenge',
+      'menu-session',
+      'menu-preview',
+      'menu-preview',
+      'menu-image',
+      'menu-image',
+    ]);
+    expect(container.textContent).toContain('Foto repetida, já lida');
+    expect(container.querySelectorAll('[name^=itemName-]')).toHaveLength(3);
+    expect(container.querySelectorAll('figcaption')[0]?.textContent).toBe('Foto original');
+    expect(field('itemPrice-2').value).toBe('');
+    await act(async () => activateReviewed());
+    expect(post.mock.calls.some(([url]) => url.endsWith('/requests'))).toBe(false);
+    fill('itemPrice-2', '56');
+    await act(async () => submit());
+    const registration = post.mock.calls.at(-1)?.[1];
+    expect(registration).toMatchObject({
+      menuItems: [
+        { price: 36, imageId: 'foto-original' },
+        { price: 49, imageId: 'foto-grande' },
+        { price: 56, imageId: 'foto-alho' },
+      ],
+    });
+  });
+
+  it('permite escolher 100 de 101 produtos antes de gastar quota com fotos', async () => {
+    await render();
+    await act(async () => selectPhoto());
+    await startChallenge();
+    const items = Array.from({ length: 101 }, (_, i) => ({
+      name: `Prato ${i + 1}`,
+      category: 'Almoço',
+      description: '',
+      price: 18,
+      image: i === 0 || i === 100 ? null : '/original.webp',
+      imageId: i === 0 || i === 100 ? null : `original-${i}`,
+    }));
+    post.mockResolvedValueOnce(session()).mockResolvedValueOnce({ data: { items } });
+    fill('code', '123456');
+    await act(async () => submit());
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(button('Confirmar seleção')).toBeTruthy();
+    });
+    expect(button('Solicitar teste grátis').disabled).toBe(true);
+    expect(post.mock.calls.some(([url]) => url.endsWith('/menu-image'))).toBe(false);
+    const choices = container.querySelectorAll<HTMLInputElement>(
+      'fieldset:has(> legend) input[type="checkbox"]',
+    );
+    expect(choices).toHaveLength(101);
+    expect(choices[100].disabled).toBe(true);
+    await act(async () => choices[0].click());
+    await act(async () => choices[100].click());
+    post.mockResolvedValueOnce({ data: { image: '/ultimo.webp', imageId: 'ultimo' } });
+    await act(async () => button('Confirmar seleção').click());
+    expect(container.querySelectorAll('[name^=itemName-]')).toHaveLength(100);
+    expect(field('itemName-0').value).toBe('Prato 2');
+    expect(field('itemName-99').value).toBe('Prato 101');
+    expect(post.mock.calls.filter(([url]) => url.endsWith('/menu-image'))).toHaveLength(1);
+    expect(post).toHaveBeenLastCalledWith(
+      '/restaurant-trials/menu-image',
+      expect.objectContaining({ name: 'Prato 101' }),
+      expect.anything(),
+    );
+    await act(async () => activateReviewed());
+    expect(container.textContent).toContain('Solicitação recebida');
+  });
+
+  it('repete só a página que falhou e conserva os produtos da página seguinte', async () => {
+    await render();
+    await act(async () => selectPhoto('image/jpeg', ['frente.jpg', 'verso.jpg']));
+    await startChallenge();
+    const item = {
+      name: 'Café',
+      description: 'Espresso',
+      category: 'Bebidas',
+      price: 7,
+      image: '/cafe.webp',
+      imageId: 'original',
+    };
+    post
+      .mockResolvedValueOnce(session())
+      .mockRejectedValueOnce(new Error('Página desfocada'))
+      .mockResolvedValueOnce({ data: { items: [item] } });
+    fill('code', '123456');
+    await act(async () => submit());
+    await waitForMenuIdle();
+    expect(container.textContent).toContain('Página desfocada');
+    expect(field('itemName-0').value).toBe('Café');
+    await act(async () => activateReviewed());
+    expect(post.mock.calls.some(([url]) => url.endsWith('/requests'))).toBe(false);
+    post.mockResolvedValueOnce({ data: { items: [{ ...item, name: 'Mocha' }] } });
+    await act(async () => button('Tentar novamente').click());
+    await waitForMenuIdle();
+    expect(container.textContent).not.toContain('Página desfocada');
+    expect(field('itemName-0').value).toBe('Café');
+    expect(field('itemName-1').value).toBe('Mocha');
+    await act(async () => submit());
+    expect(container.textContent).toContain('Solicitação recebida');
+    expect(post.mock.calls.map(([url]) => url.split('/').at(-1))).toEqual([
+      'challenge',
+      'menu-session',
+      'menu-preview',
+      'menu-preview',
+      'menu-preview',
+      'requests',
     ]);
   });
 

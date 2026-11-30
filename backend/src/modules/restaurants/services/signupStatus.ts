@@ -48,14 +48,14 @@ export async function signupStatus(email: string) {
   let trialEndsAt: Date | undefined;
   if (row.status === 'APPROVED' && row.restaurantId) {
     const key = portalKeyFor(row.id);
-    const restaurant = await prisma.restaurant.findFirst({
-      where: { id: row.restaurantId, email: { equals: email, mode: 'insensitive' } },
-      select: { slug: true, subscription: { select: { trialEndsAt: true } } },
-    });
+    const [restaurant] = await prisma.$queryRaw<{ slug: string; trialEndsAt: Date | null }[]>`
+      SELECT r.slug, s."trialEndsAt" FROM "Restaurant" r
+      LEFT JOIN "Subscription" s ON s."restaurantId" = r.id
+      WHERE r.id = ${row.restaurantId} AND LOWER(r.email) = LOWER(${email})`;
     if (restaurant && (await adminPortalAccessService.matchesCurrentKey(row.restaurantId, key))) {
       adminPath = '/' + restaurant.slug + '/admin/' + key;
     }
-    if (row.trialDays) trialEndsAt = restaurant?.subscription?.trialEndsAt ?? undefined;
+    if (row.trialDays) trialEndsAt = restaurant?.trialEndsAt ?? undefined;
   }
   return {
     requestId: row.id,

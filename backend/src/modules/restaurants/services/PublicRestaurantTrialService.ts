@@ -6,6 +6,7 @@ import { normalizedBrazilPhoneSchema } from '../../../validators/PhoneValidator.
 import { createRestaurantSchema, restaurantCategorySchema } from '../../../validators/RestaurantValidator.js';
 import { AVAILABLE_PLAN_TYPES } from '../../billing/config/planConfig.js';
 import { storeSignupRequest } from './storeSignupRequest.js';
+import { ensureDraftOwnerAvailable } from './PublicTrialMenuService.js';
 import { codeFor, expiresInMinutes, issueChallenge, issueMenuSession, menuTokenSchema,
   trialChallengeSchema, trialVerificationSchema, TrialSignupError, verifiedChallengeId, verifyMenuSession } from './trialSignupCredentials.js';
 import { reviewedTrialItemsSchema } from './trialSignupMenuStore.js';
@@ -58,6 +59,7 @@ export class PublicRestaurantTrialService {
 
   async openMenu(data: z.infer<typeof trialVerificationSchema>) {
     const id = verifiedChallengeId(data.email, data.challenge, data.code);
+    await ensureDraftOwnerAvailable(data.email);
     return issueMenuSession(data.email, id);
   }
 

@@ -56,7 +56,7 @@ test('a leitura usa uma única foto normalizada, limita tokens e deixa preço il
     assert.equal(body.max_completion_tokens, 4096);
     assert.match(JSON.stringify(body.messages), /data:image\/webp;base64/u);
     return Response.json({ choices: [{ message: { content: JSON.stringify({
-      items: [{ name: 'Pastel', price: null, confidence: 0.8, uncertainFields: ['price'] }],
+      complete: true, items: [{ name: 'Pastel', price: null, confidence: 0.8, uncertainFields: ['price'] }],
     }) } }] });
   });
   const [item] = await trialMenuMedia.extract('data:image/png;base64,' + await png(30, 40), 'product');
@@ -64,6 +64,55 @@ test('a leitura usa uma única foto normalizada, limita tokens e deixa preço il
   assert.equal(item.price, null);
   assert.ok(item.uncertainFields.includes('price'));
   assert.match(item.image, /^data:image\/webp;base64,/u);
+  assert.equal(api.mock.callCount(), 1);
+});
+
+test('a leitura de 100 variantes preserva nomes, descrições e preços; limites ou páginas cortadas pedem outra foto', async (t) => {
+  const image = 'data:image/png;base64,' + await png(120, 90);
+  const items = Array.from({ length: 100 }, (_, index) => ({
+    name: 'Pastel ' + index, category: 'Pastéis', description: 'Pastel tamanho ' + index,
+    price: index === 1 ? null : 12.50, confidence: 0.9, uncertainFields: index === 1 ? ['price'] : [],
+  }));
+  const providerResults = [
+    { finish_reason: 'stop', message: { content: JSON.stringify({ complete: true, items }) } },
+    { finish_reason: 'length', message: { content: JSON.stringify({ complete: true, items: items.slice(0, 1) }) } },
+    { finish_reason: 'stop', message: { content: JSON.stringify({ complete: false, items: items.slice(0, 1) }) } },
+  ];
+  const api = mockProvider(t, body => {
+    assert.equal(body.max_completion_tokens, 16_384);
+    assert.equal(body.model, process.env.OPENAI_SIGNUP_VISION_MODEL || process.env.OPENAI_VISION_MODEL || 'gpt-6.2-astra');
+    const prompt = JSON.stringify(body.messages);
+    assert.match(prompt, /coluna por coluna/u);
+    assert.match(prompt, /preço à variante correta/u);
+    assert.match(prompt, /descrição curta/u);
+    return Response.json({ choices: [providerResults.shift()] });
+  });
+  const result = await trialMenuMedia.extract(image, 'menu');
+  assert.deepEqual(result.map(i => [i.name, i.description, i.price]), items.map(i => [i.name, i.description, i.price]));
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(trialMenuMedia.extract(image, 'menu'), error =>
+      error instanceof TrialMenuMediaError && error.status === 422 && /frente e verso.*mais próximas/u.test(error.message));
+  }
+  assert.equal(api.mock.callCount(), 3);
+});
+
+test('configuração de imagens usa o modelo escolhido; visão sem preço cadastrado falha antes da chamada externa', async (t) => {
+  const oldImage = process.env.OPENAI_SIGNUP_IMAGE_MODEL;
+  const oldVision = process.env.OPENAI_SIGNUP_VISION_MODEL;
+  t.after(() => {
+    if (oldImage === undefined) delete process.env.OPENAI_SIGNUP_IMAGE_MODEL; else process.env.OPENAI_SIGNUP_IMAGE_MODEL = oldImage;
+    if (oldVision === undefined) delete process.env.OPENAI_SIGNUP_VISION_MODEL; else process.env.OPENAI_SIGNUP_VISION_MODEL = oldVision;
+  });
+  process.env.OPENAI_SIGNUP_IMAGE_MODEL = 'gpt-image-2.5-sunburst';
+  process.env.OPENAI_SIGNUP_VISION_MODEL = 'unpriced-model';
+  const generated = await png(1024, 1024);
+  const api = mockProvider(t, body => {
+    assert.equal(body.model, 'gpt-image-2.5-sunburst');
+    return Response.json({ data: [{ b64_json: generated }] });
+  });
+  await trialMenuMedia.generate({ name: 'Pão' });
+  await assert.rejects(trialMenuMedia.extract('data:image/png;base64,' + generated, 'menu'),
+    e => e instanceof TrialMenuMediaError && e.status === 503);
   assert.equal(api.mock.callCount(), 1);
 });
 

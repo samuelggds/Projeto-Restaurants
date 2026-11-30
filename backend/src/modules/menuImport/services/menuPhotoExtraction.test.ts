@@ -66,6 +66,16 @@ test('leitura valida arquivo e tipo antes da análise e preserva modo padrão', 
   await assert.rejects(readMenuPhoto(photo.url.replace('image/webp', 'image/png')), /Envie uma foto/);
 });
 
+test('um cardápio com mais de 24 fotos mantém todos os recortes associados', async () => {
+  const photo = await menuPhoto();
+  const items = Array.from({ length: 30 }, (_, i) => ({
+    ...item, name: 'Pizza ' + i, photoBounds: { x: 0, y: 0, width: 0.5, height: 1 },
+  }));
+  const products = await prepareExtractedItems({ complete: true, items }, 'menu', photo);
+  assert.equal(products.length, 30);
+  assert.ok(products.every(product => product.image?.startsWith('data:image/webp;base64,')));
+});
+
 test('alterar o preço mantém a foto original, fotos substituídas e remoção explícita', async () => {
   const photo = await menuPhoto();
   const original = JSON.parse(reviewedMenuItemPayload({ price: 18.5, image: photo.url }, photo.url));

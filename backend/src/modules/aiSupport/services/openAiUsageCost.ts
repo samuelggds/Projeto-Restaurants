@@ -13,6 +13,7 @@ type TokenUsage = {
 // Standard API prices in USD per 1M tokens for models the application can use.
 // Unknown models must be priced explicitly before any billable request.
 const TEXT_PRICING_PER_MILLION: Record<string, { input: number; output: number }> = {
+  'gpt-6.2-astra': { input: 8, output: 40 },
   'gpt-5.6-sol': { input: 4, output: 20 },
   'gpt-5.6': { input: 4, output: 20 },
   'gpt-4.1': { input: 2, output: 8 },

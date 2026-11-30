@@ -65,6 +65,7 @@ async function optimizeImageSource(
   source: string,
   maxDimension = 512,
   options: PersistentImageOptions = {},
+  dataUrlLimit = PERSISTENT_IMAGE_MAX_DATA_URL_LENGTH,
 ) {
   const image = await loadImage(source);
   if (
@@ -107,10 +108,10 @@ async function optimizeImageSource(
   }
 
   const maximumDataUrlLength = Math.min(
-    PERSISTENT_IMAGE_MAX_DATA_URL_LENGTH,
+    dataUrlLimit,
     Math.max(
       100_000,
-      options.maximumDataUrlLength ?? PERSISTENT_IMAGE_MAX_DATA_URL_LENGTH,
+      options.maximumDataUrlLength ?? dataUrlLimit,
     ),
   );
   let quality = 0.88;
@@ -138,11 +139,7 @@ export async function optimizePersistentImageDataUrl(
   return optimizeImageSource(source, maxDimension, options);
 }
 
-export async function createPersistentImageDataUrl(
-  file: File,
-  maxDimension = 512,
-  options: PersistentImageOptions = {},
-) {
+function readImageFile(file: File) {
   if (!ACCEPTED_IMAGE_TYPES.has(file.type)) {
     throw new Error('Use uma imagem JPG, PNG ou WebP.');
   }
@@ -151,6 +148,18 @@ export async function createPersistentImageDataUrl(
     throw new Error('A imagem deve ter no máximo 5 MB.');
   }
 
-  const originalDataUrl = await readBlobAsDataUrl(file);
-  return optimizeImageSource(originalDataUrl, maxDimension, options);
+  return readBlobAsDataUrl(file);
+}
+
+export async function createPersistentImageDataUrl(
+  file: File,
+  maxDimension = 512,
+  options: PersistentImageOptions = {},
+) {
+  return optimizeImageSource(await readImageFile(file), maxDimension, options);
+}
+
+export async function createMenuReadingImage(file: File) {
+  // The menu-preview endpoint accepts a single larger page, so preserve small print.
+  return optimizeImageSource(await readImageFile(file), 1800, {}, 2_400_000);
 }
