@@ -1,3 +1,4 @@
+import { advancedAudioEnabled, classifyAdvancedAudio, AUDIO_TEXT_CONFIRM, AUDIO_CART_CLARIFY } from '../domain/restaurantWhatsappAiAdvancedAudioPolicy.js';
 import { namedCustomizationEnabled, parseNamedCartInput } from '../domain/restaurantWhatsappAiNamedCustomizationPolicy.js';
 import { resolveNamedCustomization } from './RestaurantWhatsappAiCartService.js';
 import { naturalCartEnabled, parseNaturalCartSelection, type NaturalCartBatch } from '../domain/restaurantWhatsappAiNaturalCartPolicy.js';
@@ -6,7 +7,7 @@ import { resolveWhatsappOrderChange, publishWhatsappOrderCancellation } from './
 import { whatsappAiMayRespond } from '../domain/restaurantWhatsappAiPreferences.js';
 import { createHash } from 'node:crypto';
 import { parseFriendlyIntent, restaurantWhatsappAiFriendlyEnabled, friendlyGreeting, friendlyFinancialReply, friendlyMenuLink,
-  FRIENDLY_STALE, FRIENDLY_PAYMENT_HELP, FRIENDLY_ADDRESS } from '../domain/restaurantWhatsappAiFriendlyPolicy.js';
+  FRIENDLY_STALE, FRIENDLY_PAYMENT_HELP, FRIENDLY_ADDRESS, FRIENDLY_HANDOFF } from '../domain/restaurantWhatsappAiFriendlyPolicy.js';
 import { resolveFriendlyCart, type FriendlyResolution } from './RestaurantWhatsappAiCartService.js';
 import { safeRestaurantWhatsappMenuName } from '../domain/restaurantWhatsappAiPolicy.js';
 import { parseWhatsappPixCommand, restaurantWhatsappAiPixEnabled, WHATSAPP_PIX_HELP, WHATSAPP_PIX_DISABLED, WHATSAPP_PIX_UNAVAILABLE, WHATSAPP_PIX_PENDING_REVIEW } from '../domain/restaurantWhatsappAiPixPolicy.js';
@@ -22,7 +23,7 @@ import restaurantAccessService from '../../billing/services/RestaurantAccessServ
 import { readConfirmedPickupCart, validateAndConsumeConfirmedPickupCart } from './RestaurantWhatsappAiCartService.js';
 import { parsePickupCheckoutCommand, pickupCheckoutKeys, pickupCheckoutContext, restaurantWhatsappAiCheckoutEnabled, PICKUP_CHECKOUT_FAILED, PICKUP_CHECKOUT_DISABLED, PICKUP_CHECKOUT_HELP } from '../domain/restaurantWhatsappAiCheckoutPolicy.js';
 import { withTenantDbContext, type TenantDbClient } from '../../../database/tenantDbContext.js';
-import { authorizeRestaurantWhatsappAiConnection, prepareRestaurantWhatsappAiCatalog, type ConnectionInput } from './RestaurantWhatsappAiCatalogService.js';
+import { authorizeRestaurantWhatsappAiConnection, prepareRestaurantWhatsappAiCatalog, loadRestaurantWhatsappAiSimpleCatalog, type ConnectionInput } from './RestaurantWhatsappAiCatalogService.js';
 import {
   CONVERSATION_IDLE_MINUTES,
   deriveRestaurantWhatsappAiKeys,
@@ -179,7 +180,60 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
       const name=safeRestaurantWhatsappMenuName(restaurant?.name);
       return friendlyGreeting(name?.replace(/[*_~]/gu,'')||null,restaurant?.slug);
     },
+    async respondAdvancedAudio(transcript:unknown):Promise<{phase:ConversationPhase;body:string}|null>{
+      if(inbound.kind!=='AUDIO'||!advancedAudioEnabled()||!restaurantWhatsappAudioEnabled())return null;
+      if(!restaurantWhatsappAiFriendlyEnabled()||!naturalCartEnabled()||!namedCustomizationEnabled())
+        return {phase:'AWAITING_DETAILS',body:AUDIO_CART_CLARIFY};
+      const intent=classifyAdvancedAudio(transcript);
+      // Recheck consent, exact active inbound and audio settlement under the
+      // same tenant/session lock as every cart mutation; do not trust a
+      // caller-supplied cart action or a transcript as a typed command.
+      return withActiveClaim(async(db,session)=>{
+        if(!advancedAudioEnabled()||!restaurantWhatsappAudioEnabled()||!session.audioConsented||
+            session.phase==='HUMAN_HANDOFF')return null;
+        const [audio]=await db.$queryRaw<Array<{status:string}>>`
+          SELECT "status" FROM "RestaurantWhatsappAiReservation"
+          WHERE "restaurantId"=${restaurantId} AND "eventKey"=${audioIdentity.eventKey}
+        `;
+        if(audio?.status!=='SETTLED')return null;
+        const reply=(body:string,phase:ConversationPhase='AWAITING_DETAILS')=>({phase,body});
+        if(intent.kind==='HANDOFF')return reply(FRIENDLY_HANDOFF,'HUMAN_HANDOFF');
+        if(intent.kind==='TEXT_REQUIRED')return reply(AUDIO_TEXT_CONFIRM);
+        if(intent.kind==='CLARIFY')return reply(AUDIO_CART_CLARIFY);
+        if(intent.kind==='GREETING'){
+          const restaurant=await db.restaurant.findUnique({where:{id:restaurantId},select:{name:true,slug:true}});
+          const name=safeRestaurantWhatsappMenuName(restaurant?.name);
+          return reply(friendlyGreeting(name?.replace(/[*_~]/gu,'')||null,restaurant?.slug),'AWAITING_ORDER');
+        }
+        if(intent.kind==='MENU'||intent.kind==='SHOW'){
+          const resolved=await resolveFriendlyCart(db,identity,{kind:intent.kind});
+          if(resolved.kind!=='REPLY')return reply(AUDIO_TEXT_CONFIRM);
+          if(intent.kind==='SHOW')return reply(resolved.body);
+          const restaurant=await db.restaurant.findUnique({where:{id:restaurantId},select:{slug:true}});
+          return reply(friendlyMenuLink(restaurant?.slug)+'\n\n'+resolved.body);
+        }
+        if(intent.kind!=='CART')return reply(AUDIO_CART_CLARIFY);
+        const named=parseNamedCartInput(intent.text);
+        if(named){
+          const body=await resolveNamedCustomization(db,identity,named);
+          if(body!==null)return reply(body);
+        }
+        const catalog=await loadRestaurantWhatsappAiSimpleCatalog(db,restaurantId);
+        const selection=catalog&&parseNaturalCartSelection(intent.text,catalog);
+        if(!catalog||!selection)return reply(AUDIO_CART_CLARIFY);
+        const entries=selection.items.flatMap(item=>{
+          const entry=catalog.find(candidate=>candidate.ref===item.ref);
+          return entry?[{...entry,quantity:item.quantity}]:[];
+        });
+        if(entries.length!==selection.items.length)return reply(AUDIO_CART_CLARIFY);
+        const lines=await makeRestaurantWhatsappAiSimpleLines(db,restaurantId,entries);
+        if(!lines)return reply(AUDIO_CART_CLARIFY);
+        const body=await applyRestaurantWhatsappAiCart(db,identity,{kind:'PROPOSE',lines,extendPending:selection.continuation},true);
+        return reply(body||AUDIO_CART_CLARIFY);
+      });
+    },
     async respondFriendly(text:unknown):Promise<string|null>{
+      if(inbound.kind==='AUDIO'&&advancedAudioEnabled())return AUDIO_TEXT_CONFIRM;
       if(!restaurantWhatsappAiFriendlyEnabled())return null;
       const customerText=inbound.kind==='TEXT'?inbound.text:text;
       const change=parseWhatsappOrderChange(customerText);
@@ -434,6 +488,7 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
       }
     },
     async applyCart(command: CartCommand) {
+      if(inbound.kind==='AUDIO'&&advancedAudioEnabled())return null;
       // Commands are parsed from the exact customer text (or settled audio transcript).
       // Never use model-supplied commands or identity.
       return withActiveClaim(async (db, session) => {
@@ -464,6 +519,7 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
       });
     },
     async proposeCart(raw: unknown, prepared: NonNullable<Awaited<ReturnType<typeof prepareRestaurantWhatsappAiCatalog>>>) {
+      if(inbound.kind==='AUDIO'&&advancedAudioEnabled())return null;
       // Bind the proposal to the authenticated claim's own fresh catalog,
       // not an externally supplied ID or model-supplied reference mapping.
       if (prepared !== preparedCatalog) return null;
@@ -528,6 +584,7 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
       };
     },
     async reserveText() {
+      if(inbound.kind==='AUDIO'&&advancedAudioEnabled())return null;
       if (result.phase === 'HUMAN_HANDOFF' ||
           await authorizeRestaurantWhatsappAiConnection(binding) !== restaurantId) return null;
       const reserved = await withTenantDbContext(restaurantId, async (db) => {
