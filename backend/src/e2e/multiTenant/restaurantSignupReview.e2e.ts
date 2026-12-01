@@ -52,18 +52,26 @@ test('teste gratuito aprovado pelo super admin, edição da vitrine e solicitaç
   const decide = (id: string, token: string | undefined, decision: 'APPROVED' | 'REJECTED', reason?: string) =>
     apiRequest(app.baseUrl, queue + '/' + id, token, { method: 'PATCH', json: { decision, reason } });
 
-  await t.test('a retenção preserva a chave atual e a revogação mesmo após anos', async () => {
+  await t.test('o mesmo link abre o login em clientes independentes mesmo após anos e respeita o restaurante e a revogação', async () => {
     const restaurant = await prisma.restaurant.create({ data: {
       name: 'Portal permanente', slug: 'portal-permanente', email: 'retencao@tenant-e2e.test',
     } });
     const context = { actorUserId: superAdmin.id, ipAddress: '192.0.2.41', requestId: 'teste-retencao' };
     const previous = await adminPortal.rotate(restaurant.id, context);
     const current = await adminPortal.rotate(restaurant.id, context);
+    const other = fixture.restaurants.b;
+    const otherLink = await adminPortal.rotate(other.id, context);
+    const exchange = (slug: string, key: string) => apiRequest(app.baseUrl, `/admin-portal/${slug}/exchange`, undefined, {
+      method: 'POST', credentials: 'omit', json: { key, grantVersion: 2 },
+    });
+    const verify = (slug: string, grant: string) => apiRequest(app.baseUrl, `/admin-portal/${slug}/verify`, undefined, {
+      method: 'POST', credentials: 'omit', json: { grant },
+    });
     const oldDate = new Date('2001-01-01T00:00:00Z');
     // Same timestamp for both rotations exercises the ID tie-breaker used in exchange.
     const ageEvents = () => prisma.auditLog.updateMany({ where: { restaurantId: restaurant.id }, data: { createdAt: oldDate } });
     await ageEvents();
-    const grant = await adminPortal.exchange(restaurant.slug, current.key);
+    const first = await exchange(restaurant.slug, current.key);
     await auditRetention.execute();
     const retained = await prisma.auditLog.findMany({ where: {restaurantId: restaurant.id} });
     assert.deepEqual(retained.map(entry => entry.id), [current.rotationId]);
@@ -71,8 +79,19 @@ test('teste gratuito aprovado pelo super admin, edição da vitrine e solicitaç
     assert.equal(retained[0].ipAddress, null);
     assert.equal(retained[0].requestId, null);
     assert.deepEqual(Object.keys(retained[0].metadata || {}), ['keyHash']);
-    assert.equal((await adminPortal.verifyGrant(restaurant.slug, grant.grant)).valid, true);
-    assert.equal((await adminPortal.exchange(restaurant.slug, current.key)).restaurantId, restaurant.id);
+    const second = await exchange(restaurant.slug, current.key);
+    for (const client of [first, second]) {
+      assert.equal(client.response.status, 200);
+      assert.equal(client.data.expiresInSeconds, null);
+      const checked = await verify(restaurant.slug, client.data.grant);
+      assert.equal(checked.response.status, 200);
+      assert.deepEqual(checked.data, { valid: true, restaurantId: restaurant.id, slug: restaurant.slug, expiresAt: null });
+    }
+    assert.equal((await apiRequest(app.baseUrl, '/settings', second.data.grant)).response.status, 401);
+    assert.equal((await exchange(other.slug, current.key)).response.status, 404);
+    assert.equal((await verify(other.slug, second.data.grant)).response.status, 404);
+    const otherClient = await exchange(other.slug, otherLink.key);
+    assert.equal(otherClient.response.status, 200);
     await assert.rejects(adminPortal.exchange(restaurant.slug, previous.key), {statusCode: 404});
 
     await adminPortal.revoke(restaurant.id, context);
@@ -81,8 +100,9 @@ test('teste gratuito aprovado pelo super admin, edição da vitrine e solicitaç
     const [revoked] = await prisma.auditLog.findMany({where: {restaurantId: restaurant.id}});
     assert.equal(revoked.action, 'ADMIN_PORTAL_KEY_REVOKED');
     assert.equal(revoked.metadata, null);
-    await assert.rejects(adminPortal.exchange(restaurant.slug, current.key), {statusCode: 404});
-    await assert.rejects(adminPortal.verifyGrant(restaurant.slug, grant.grant), {statusCode: 404});
+    assert.equal((await exchange(restaurant.slug, current.key)).response.status, 404);
+    assert.equal((await verify(restaurant.slug, second.data.grant)).response.status, 404);
+    assert.equal((await verify(other.slug, otherClient.data.grant)).response.status, 200);
   });
 
   await t.test('lista somente pedidos enviados e exige SUPER_ADMIN para cada operação', async () => {

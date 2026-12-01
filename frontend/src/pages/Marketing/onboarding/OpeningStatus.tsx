@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isAxiosError } from 'axios';
 import { CircleCheck, MailCheck } from 'lucide-react';
 import {
@@ -14,6 +14,56 @@ import {
 import { trialDuration } from '../trialDuration';
 
 type Props = { receipt?: OpeningReceipt; initialProof?: TrackingProof };
+
+function ApprovedPanelLink({ path }: { path: string }) {
+  const url = new URL(path, window.location.origin).href;
+  const [copy, setCopy] = useState<'idle' | 'copying' | 'copied' | 'manual'>('idle');
+  const manualInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (copy === 'manual') manualInput.current?.focus();
+  }, [copy]);
+
+  async function copyLink() {
+    setCopy('copying');
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopy('copied');
+    } catch {
+      setCopy('manual');
+    }
+  }
+
+  return (
+    <>
+      <a className="gx-trial__primary" href={path}>
+        Acessar meu painel
+      </a>
+      <p className="gx-trial__hint">
+        Guarde o link privado do restaurante. Você pode usá-lo em outro aparelho, sem prazo de
+        validade.
+      </p>
+      <div className="gx-trial__actions">
+        <button type="button" disabled={copy === 'copying'} onClick={() => void copyLink()}>
+          Copiar link permanente
+        </button>
+      </div>
+      {copy === 'copied' && <p role="status">Link permanente copiado.</p>}
+      {copy === 'manual' && (
+        <label className="gx-trial__fields">
+          Copie o link permanente do seu painel
+          <input
+            type="text"
+            ref={manualInput}
+            readOnly
+            value={url}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        </label>
+      )}
+    </>
+  );
+}
 
 export default function OpeningStatus({ receipt, initialProof }: Props) {
   const [email, setEmail] = useState(initialProof?.email ?? '');
@@ -155,10 +205,8 @@ export default function OpeningStatus({ receipt, initialProof }: Props) {
               .
             </p>
           )}
-          {status.adminPath ? (
-            <a className="gx-trial__primary" href={status.adminPath}>
-              Acessar meu painel
-            </a>
+          {status.adminPath && proof ? (
+            <ApprovedPanelLink key={status.adminPath} path={status.adminPath} />
           ) : (
             <p>
               Use o link privado atualizado do seu painel. Se precisar recuperá-lo,{' '}

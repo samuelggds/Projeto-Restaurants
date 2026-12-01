@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { PlatformPlan, RestaurantTenant, SuperAdminActions } from '../types';
 import {
   formatCurrency,
@@ -10,8 +10,6 @@ import {
 import * as S from '../SuperAdmin.styles';
 import { ConfirmAction, Empty, Modal } from './Shared';
 import { SubscriptionDialog } from './ActionDialogs';
-
-type GeneratedLink = { url: string; expiresAt: string | null } | null;
 
 export function RestaurantDetailsSecure({
   restaurant,
@@ -33,28 +31,34 @@ export function RestaurantDetailsSecure({
   const [temporarySaving, setTemporarySaving] = useState(false);
   const [temporaryError, setTemporaryError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmGeneratePortal, setConfirmGeneratePortal] = useState(false);
   const [confirmRevokePortal, setConfirmRevokePortal] = useState(false);
   const [editingSubscription, setEditingSubscription] = useState(false);
-  const [generatedLink, setGeneratedLink] = useState<GeneratedLink>(null);
+  const [generatedLink, setGeneratedLink] = useState<string | null>(null);
+  const generationInFlight = useRef(false);
   const [generatingLink, setGeneratingLink] = useState(false);
   const [portalError, setPortalError] = useState('');
 
   const generatePortalLink = async () => {
+    if (generationInFlight.current) return;
+    generationInFlight.current = true;
+    setConfirmGeneratePortal(false);
     setGeneratingLink(true);
     setPortalError('');
     try {
       const result = await actions.rotateAdminPortalKey(restaurant.id);
       const url = `${window.location.origin}/${encodeURIComponent(result.slug)}/admin/${encodeURIComponent(result.key)}`;
-      setGeneratedLink({ url, expiresAt: result.expiresAt });
+      setGeneratedLink(url);
       try {
         await navigator.clipboard.writeText(url);
-        notify('Novo link administrativo gerado e copiado. O link anterior foi invalidado.');
+        notify('Novo link administrativo gerado e copiado.');
       } catch {
         notify('Novo link administrativo gerado. Copie e envie por um canal seguro.');
       }
     } catch (error) {
       setPortalError(requestErrorMessage(error, 'Não foi possível gerar o link administrativo.'));
     } finally {
+      generationInFlight.current = false;
       setGeneratingLink(false);
     }
   };
@@ -62,7 +66,7 @@ export function RestaurantDetailsSecure({
   const copyGeneratedLink = async () => {
     if (!generatedLink) return;
     try {
-      await navigator.clipboard.writeText(generatedLink.url);
+      await navigator.clipboard.writeText(generatedLink);
       notify('Link administrativo copiado.');
     } catch {
       setPortalError('Não foi possível copiar automaticamente. Selecione o link e copie manualmente.');
@@ -184,8 +188,8 @@ export function RestaurantDetailsSecure({
             <div>
               <h2>Link administrativo privado</h2>
               <p>
-                Gere um link secreto para abrir a tela ADMIN deste restaurante. O link atual não
-                expira por tempo; gerar um novo link ou revogar o atual o invalida imediatamente.
+                O proprietário pode guardar o mesmo link e usá-lo em outros aparelhos para entrar
+                no painel deste restaurante. O link permanece válido até ser substituído ou revogado.
               </p>
             </div>
           </S.SectionHeading>
@@ -193,21 +197,19 @@ export function RestaurantDetailsSecure({
           {generatedLink ? (
             <S.Fields>
               <label className="wide">
-                Link gerado — disponível somente agora
-                <input value={generatedLink.url} readOnly autoComplete="off" />
+                Link privado do restaurante
+                <input value={generatedLink} readOnly autoComplete="off" />
               </label>
               <div className="wide">
                 <small>
-                  Validade: sem expiração automática. Somente o SUPER_ADMIN pode gerar um novo link
-                  ou revogar o atual.
+                  Copie e guarde este endereço antes de fechar esta janela.
                 </small>
               </div>
             </S.Fields>
           ) : (
             <S.InlineAlert $tone="info">
-              Por segurança, a chave não pode ser recuperada depois. Gere um novo link somente
-              quando precisar substituir o atual; o link existente permanece válido até rotação ou
-              revogação pelo SUPER_ADMIN.
+              Se você já enviou o link, o proprietário pode continuar usando o endereço que recebeu.
+              Gerar outro substitui o link anterior.
             </S.InlineAlert>
           )}
 
@@ -218,11 +220,11 @@ export function RestaurantDetailsSecure({
           ) : null}
 
           <S.ActionGroup>
-            <S.Button $variant="primary" disabled={generatingLink} onClick={() => void generatePortalLink()}>
-              {generatingLink ? 'Gerando…' : generatedLink ? 'Gerar novo link' : 'Gerar link'}
+            {generatedLink ? <S.Button $variant="primary" disabled={generatingLink} onClick={() => void copyGeneratedLink()}>Copiar link</S.Button> : null}
+            <S.Button disabled={generatingLink} onClick={() => setConfirmGeneratePortal(true)}>
+              {generatingLink ? 'Gerando…' : 'Gerar novo link'}
             </S.Button>
-            {generatedLink ? <S.Button onClick={() => void copyGeneratedLink()}>Copiar link</S.Button> : null}
-            <S.Button $variant="danger" onClick={() => setConfirmRevokePortal(true)}>
+            <S.Button $variant="danger" disabled={generatingLink} onClick={() => setConfirmRevokePortal(true)}>
               Revogar link
             </S.Button>
           </S.ActionGroup>
@@ -340,10 +342,24 @@ export function RestaurantDetailsSecure({
         />
       ) : null}
 
+      {confirmGeneratePortal ? (
+        <Modal
+          title="Gerar novo link administrativo?"
+          onClose={() => setConfirmGeneratePortal(false)}
+          footer={<>
+            <S.Button onClick={() => setConfirmGeneratePortal(false)}>Cancelar</S.Button>
+            <S.Button $variant="danger" onClick={() => void generatePortalLink()}>Confirmar novo link</S.Button>
+          </>}
+        >
+          <p>O novo link será exclusivo de <strong>{restaurant.name}</strong>. Se já houver um link,
+            ele deixará de funcionar imediatamente em todos os aparelhos. Envie o novo endereço ao proprietário.</p>
+        </Modal>
+      ) : null}
+
       {confirmRevokePortal ? (
         <ConfirmAction
           title="Revogar link administrativo"
-          description="O link privado atual e qualquer autorização temporária aberta por ele deixarão de funcionar imediatamente."
+          description="O link privado atual e as autorizações de entrada associadas a ele deixarão de funcionar imediatamente em todos os aparelhos."
           confirmLabel="Revogar link"
           danger
           onClose={() => setConfirmRevokePortal(false)}

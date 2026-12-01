@@ -28,7 +28,9 @@ O endereço público usa o nome da loja, por exemplo `/north-hamburgueria`. Se o
 
 O dono pode autorizar mensagens de WhatsApp no cadastro. A mensagem de boas-vindas reúne três links, cada um com seu ícone e uma orientação de uso. O dono pode divulgar o cardápio aos clientes, compartilhar a entrada da equipe com os funcionários e guardar o link do proprietário. Nesse último, confirma o e-mail cadastrado para abrir o painel privado.
 
-O endereço privado do painel pode ser usado depois de sete dias e continua válido até o superadministrador substituí-lo ou revogá-lo. Para entrar na conta, o proprietário segue o login e a verificação de segurança configurada. O lembrete de mensalidade usa a mesma autorização do WhatsApp e verifica se a fatura continua em aberto antes do envio.
+Após confirmar o e-mail no acompanhamento de uma abertura aprovada, o proprietário pode escolher **Copiar link permanente**. O mesmo endereço privado abre a tela de login daquele restaurante em outro computador ou celular, por tempo indeterminado. O proprietário entra com suas credenciais e a verificação de segurança configurada. O superadministrador só precisa substituir ou revogar o link se quiser invalidar o endereço atual.
+
+O lembrete de mensalidade usa a mesma autorização do WhatsApp e verifica se a fatura continua em aberto antes do envio.
 
 ## Cadastros do fluxo anterior
 
