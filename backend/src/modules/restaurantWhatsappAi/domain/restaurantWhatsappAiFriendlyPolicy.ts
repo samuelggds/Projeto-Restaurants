@@ -76,7 +76,7 @@ export function resolveFriendlyCartCommand(intent:FriendlyIntent,state:CartState
     case 'SHOW':return {kind:'SHOW'};
     case 'ACCEPT':return state.proposal?{kind:'ACCEPT',token:state.proposal.token}:null;
     case 'CONFIRM':return state.lines.length&&!state.proposal&&state.quote&&!state.confirmed?{kind:'CONFIRM',token:state.token}:null;
-    case 'CLEAR':return state.lines.length||state.proposal?{kind:'CLEAR',token:state.token}:null;
+    case 'CLEAR':return state.lines.length||state.proposal||state.naturalDraft?{kind:'CLEAR',token:state.token}:null;
     case 'REMOVE':return !state.proposal&&intent.line&&intent.line<=state.lines.length?{kind:'REMOVE',token:state.token,line:intent.line}:null;
     case 'QUANTITY':return !state.proposal&&intent.line<=state.lines.length?{kind:'QUANTITY',token:state.token,line:intent.line,quantity:intent.quantity}:null;
     case 'OPTIONS':return state.menu&&intent.ref<=state.menu.entries.length?{kind:'OPTIONS',token:state.menu.token,ref:intent.ref}:null;

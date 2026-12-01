@@ -1,3 +1,5 @@
+import { namedCustomizationEnabled, parseNamedCartInput } from '../domain/restaurantWhatsappAiNamedCustomizationPolicy.js';
+import { resolveNamedCustomization } from './RestaurantWhatsappAiCartService.js';
 import { naturalCartEnabled, parseNaturalCartSelection, type NaturalCartBatch } from '../domain/restaurantWhatsappAiNaturalCartPolicy.js';
 import { parseWhatsappOrderChange, restaurantWhatsappAiOrderChangesEnabled } from '../domain/restaurantWhatsappAiOrderChangePolicy.js';
 import { resolveWhatsappOrderChange, publishWhatsappOrderCancellation } from './RestaurantWhatsappAiOrderChangeService.js';
@@ -197,7 +199,14 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
         return response.body;
       }
       const intent=parseFriendlyIntent(customerText);
-      if(!intent)return null;
+      if(!intent){
+        const named=inbound.kind==='TEXT'&&namedCustomizationEnabled()?parseNamedCartInput(customerText):null;
+        if(!named)return null;
+        return withActiveClaim(async(db,session)=>{
+          if(session.phase==='HUMAN_HANDOFF')return null;
+          return resolveNamedCustomization(db,identity,named);
+        });
+      }
       // Text-only for address and financial authorization. Audio is already
       // consented and settled by the interpreter, but cannot grant payment.
       if(inbound.kind==='AUDIO'&&(intent.kind==='ADDRESS'||intent.kind==='FINALIZE'||intent.kind==='STATUS'))
