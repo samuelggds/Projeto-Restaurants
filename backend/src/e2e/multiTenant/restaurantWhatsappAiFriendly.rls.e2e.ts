@@ -7,7 +7,7 @@ import {prisma,runtimePrisma,resetTenantE2EDatabase,seedTenantE2EFixture} from '
 
 test('friendly checkout keeps revisions private and requires exact explicit amount', {timeout:120_000}, async()=>{
   const env={RESTAURANT_WHATSAPP_AI_ENABLED:'true',RESTAURANT_WHATSAPP_AI_CHECKOUT_ENABLED:'true',
-    RESTAURANT_WHATSAPP_AI_FRIENDLY_ENABLED:'true',RESTAURANT_WHATSAPP_AI_NATURAL_CART_ENABLED:'true',RESTAURANT_WHATSAPP_AI_ORDER_CHANGES_ENABLED:'true',RESTAURANT_WHATSAPP_AI_PILOT_IDS:'',RESTAURANT_WHATSAPP_AI_IDENTITY_KEY:'12'.repeat(32)};
+    RESTAURANT_WHATSAPP_AI_FRIENDLY_ENABLED:'true',RESTAURANT_WHATSAPP_AI_NATURAL_CART_ENABLED:'true',RESTAURANT_WHATSAPP_AI_NAMED_CUSTOMIZATION_ENABLED:'true',RESTAURANT_WHATSAPP_AI_ORDER_CHANGES_ENABLED:'true',RESTAURANT_WHATSAPP_AI_PILOT_IDS:'',RESTAURANT_WHATSAPP_AI_IDENTITY_KEY:'12'.repeat(32)};
   const previous=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
   await resetTenantE2EDatabase();
   try {
@@ -73,6 +73,15 @@ test('friendly checkout keeps revisions private and requires exact explicit amou
     const foreign=await grouped(inputB,'5585555551234');
     assert.equal(foreign.status,'REPLY');
     if(foreign.status==='REPLY')assert.doesNotMatch(foreign.body,/Sugestão para seu carrinho/u);
+    assert.equal(await prisma.order.count(),before);
+    assert.equal(calls,0);
+    const contextPhone='5585444441234';
+    assert.match(await reply(inputA,'quero Produto A',contextPhone),/quantas unidades/u);
+    assert.doesNotMatch(await reply(inputB,'duas',contextPhone),/Sugestão para seu carrinho/u);
+    assert.doesNotMatch(await reply(inputA,'duas','5585333331234'),/Sugestão para seu carrinho/u);
+    assert.match(await reply(inputA,'duas',contextPhone),/50,00/u);
+    assert.match(await reply(inputA,'quantidade de Produto A para um',contextPhone),/25,00/u);
+    assert.match(await reply(inputA,'pode adicionar',contextPhone),/25,00/u);
     assert.equal(await prisma.order.count(),before);
     assert.equal(calls,0);
     await mount();
