@@ -644,6 +644,42 @@ test('SUPER_ADMIN navega por links profundos e salva configurações versionadas
   });
 });
 
+test('aprovar um teste atualiza diretório, filtro e contador na mesma sessão', async ({ page }) => {
+  const state = createDashboard();
+  await mockSuperAdminApi(page, state, []);
+  const signup = {
+    id: '7d9fb286-f3a6-4a12-b4c6-e90325e18cf5', restaurantName: 'Cantina da Praça', ownerName: 'Ana',
+    email: 'nova@example.test', whatsapp: '11999999999', category: 'RESTAURANTE', plan: 'PREMIUM',
+    monthlyFee: '149.90', trialDays: 15, paidAt: null, status: 'PENDING',
+  };
+  let approved = false;
+  await page.route(/\/super-admin\/signup-requests(?:\/[^/?]+)?(?:\?.*)?$/, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      expect(route.request().postDataJSON()).toEqual({ decision: 'APPROVED' });
+      const sample = state.restaurants[0];
+      state.restaurants.push({ ...sample, id: 18, name: signup.restaurantName, email: signup.email,
+        slug: 'cantina-da-praca', status: 'TRIAL', monthlyOrderRevenue: 0,
+        subscription: { ...sample.subscription, status: 'TESTE' } });
+      state.metrics.restaurantsTotal++;
+      state.metrics.restaurantsTrial++;
+      approved = true;
+      return route.fulfill({ json: { id: signup.id, status: 'APPROVED' } });
+    }
+    return route.fulfill({ json: { requests: approved ? [] : [signup], nextCursor: null } });
+  });
+  await page.goto('/super_admin/signup-requests');
+  await page.getByRole('button', { name: 'Aprovar abertura' }).click();
+  await expect(page.getByText(/O restaurante está liberado/)).toBeVisible();
+  await page.getByRole('button', { name: 'Restaurantes', exact: true }).click();
+  await expect(page).toHaveURL(/\/super_admin\/restaurants$/);
+  const trialRow = page.locator('.row').filter({ hasText: signup.restaurantName });
+  await expect(trialRow.locator('[data-label="Status"]')).toHaveText('Em teste');
+  await expect(page.locator('.copy').filter({ hasText: 'Em teste' }).locator('b')).toHaveText('1');
+  await page.getByLabel('Status', { exact: true }).selectOption('TRIAL');
+  await expect(trialRow).toBeVisible();
+  await expect(page.getByText('Restaurante Aurora', { exact: true })).toHaveCount(0);
+});
+
 test('mudança de acesso exige justificativa e atualiza o tenant', async ({ page }) => {
   const state = createDashboard();
   const writes: Array<{ path: string; body: Record<string, unknown> }> = [];

@@ -6,14 +6,12 @@ import auditRetentionJob, { normalizeAuditRetentionDays } from './AuditRetention
 
 const originals = {
   settingsFindUnique: prisma.platformSettings.findUnique,
-  auditFindMany: prisma.auditLog.findMany,
-  auditDeleteMany: prisma.auditLog.deleteMany,
+  query: prisma.$queryRaw,
 };
 
 afterEach(() => {
   prisma.platformSettings.findUnique = originals.settingsFindUnique;
-  prisma.auditLog.findMany = originals.auditFindMany;
-  prisma.auditLog.deleteMany = originals.auditDeleteMany;
+  prisma.$queryRaw = originals.query;
 });
 
 test('normaliza a retencao dentro da faixa segura', () => {
@@ -23,24 +21,20 @@ test('normaliza a retencao dentro da faixa segura', () => {
   assert.equal(normalizeAuditRetentionDays(365), 365);
 });
 
-test('remove somente logs anteriores ao corte configurado', async () => {
-  let receivedCutoff;
-  let deletedIds;
+test('conta os eventos removidos e continua quando um lote inclui credenciais anonimizadas', async () => {
+  const cutoffs = [];
   prisma.platformSettings.findUnique = async () => ({ auditRetentionDays: 120 });
-  prisma.auditLog.findMany = async ({ where }) => {
-    receivedCutoff = where.createdAt.lt;
-    return [{ id: 7 }, { id: 8 }];
-  };
-  prisma.auditLog.deleteMany = async ({ where }) => {
-    deletedIds = where.id.in;
-    return { count: 2 };
+  prisma.$queryRaw = async (_sql, cutoff, batchSize) => {
+    cutoffs.push(cutoff.toISOString());
+    return cutoffs.length === 1
+      ? [{ processed: batchSize, deleted: 998 }]
+      : [{ processed: 2, deleted: 1 }];
   };
 
   const now = new Date('2026-08-28T12:00:00.000Z');
   const result = await auditRetentionJob.execute(now);
 
-  assert.equal(receivedCutoff.toISOString(), '2026-04-30T12:00:00.000Z');
-  assert.deepEqual(deletedIds, [7, 8]);
-  assert.equal(result.deletedCount, 2);
+  assert.deepEqual(cutoffs, ['2026-04-30T12:00:00.000Z', '2026-04-30T12:00:00.000Z']);
+  assert.equal(result.deletedCount, 999);
   assert.equal(result.retentionDays, 120);
 });

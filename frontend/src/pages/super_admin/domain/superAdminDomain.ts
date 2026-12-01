@@ -2,7 +2,7 @@ import { SUPER_ADMIN_VIEWS, type PlatformSettings, type SuperAdminView } from '.
 
 export const tenantLabels = {
   ACTIVE: 'Ativo',
-  TRIAL: 'Em avaliação',
+  TRIAL: 'Em teste',
   OVERDUE: 'Em atraso',
   BLOCKED: 'Bloqueado',
   CANCELED: 'Cancelado',

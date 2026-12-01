@@ -11,6 +11,10 @@ test('o aviso de aprovação contém apenas o cardápio, a entrada da equipe e o
   ]);
   assert.doesNotMatch(text, /mensalidade|fatura|pix/iu);
   assert.match(text, /Confirme o e-mail/u);
+  assert.ok(text.startsWith('🎉 *Seu restaurante foi aprovado!*'));
+  assert.deepEqual(text.split('\n\n').slice(1).map(block => block.split('\n')[0]), [
+    '🍽️ *Cardápio digital*', '👥 *Entrada da equipe*', '🔐 *Painel do proprietário*',
+  ]);
 });
 
 test('o lembrete encaminha ao painel autenticado e recusa endereços de origem inválidos', () => {

@@ -165,7 +165,7 @@ export function OverviewPage({
           <O.HealthList>
             {[
               ['Ativas', 'Acesso normal à plataforma', data.metrics.restaurantsActive, 'active'],
-              ['Em avaliação', 'Período de teste', data.metrics.restaurantsTrial, 'trial'],
+              [tenantLabels.TRIAL, 'Período de teste', data.metrics.restaurantsTrial, 'trial'],
               ['Em atraso', 'Cobrança requer atenção', data.metrics.restaurantsOverdue, 'overdue'],
               ['Bloqueadas', 'Sem acesso operacional', data.metrics.restaurantsBlocked, 'blocked'],
               ['Canceladas', 'Assinatura encerrada', data.metrics.restaurantsCanceled, 'canceled'],

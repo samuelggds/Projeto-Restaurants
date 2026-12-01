@@ -4,7 +4,8 @@ import crypto from 'node:crypto';
 import test, { afterEach, beforeEach } from 'node:test';
 import jwt from 'jsonwebtoken';
 import prisma from '../../../config/prisma.js';
-import service, { ADMIN_PORTAL_GRANT_TTL_SECONDS } from './AdminPortalAccessService.js';
+import service from './AdminPortalAccessService.js';
+import { resolveAccessToken } from '../../auth/security/accessToken.js';
 
 const originalRestaurantFindUnique = prisma.restaurant.findUnique;
 const originalAuditFindFirst = prisma.auditLog.findFirst;
@@ -21,7 +22,7 @@ afterEach(() => {
   else process.env.JWT_SECRET = originalJwtSecret;
 });
 
-test('emite grant administrativo do tenant por exatamente uma semana', async () => {
+test('clientes antigos ainda recebem o grant com prazo compatível', async () => {
   const key = 'a'.repeat(43);
   const keyHash = crypto.createHash('sha256').update(key).digest('hex');
 
@@ -45,21 +46,20 @@ test('emite grant administrativo do tenant por exatamente uma semana', async () 
     };
   };
 
-  const result = await service.exchange('north-pizza', key);
+  const result = await service.exchange('north-pizza', key, false);
   const decoded = jwt.decode(result.grant);
 
   assert.equal(result.restaurantId, 7);
   assert.equal(result.slug, 'north-pizza');
   assert.equal(result.expiresInSeconds, 7 * 24 * 60 * 60);
-  assert.equal(result.expiresInSeconds, ADMIN_PORTAL_GRANT_TTL_SECONDS);
   assert.equal(decoded?.type, 'admin_portal_grant');
   assert.equal(decoded?.restaurantId, 7);
   assert.equal(decoded?.slug, 'north-pizza');
-  assert.equal(Number(decoded?.exp) - Number(decoded?.iat), ADMIN_PORTAL_GRANT_TTL_SECONDS);
+  assert.equal(Number(decoded?.exp) - Number(decoded?.iat), result.expiresInSeconds);
 });
 
 
-test('verify devolve a expiração validada do grant do mesmo tenant', async () => {
+test('favorito funciona após sete dias até a rotação da chave mas não autentica o administrador', async (t) => {
   const key = 'b'.repeat(43);
   const keyHash = crypto.createHash('sha256').update(key).digest('hex');
 
@@ -69,20 +69,32 @@ test('verify devolve a expiração validada do grant do mesmo tenant', async () 
     active: true,
     accessBlockReason: 'NONE',
   });
+  let currentHash = keyHash;
   prisma.auditLog.findFirst = async () => ({
     id: 101,
     action: 'ADMIN_PORTAL_KEY_ROTATED',
-    metadata: { keyHash },
+    metadata: { keyHash: currentHash },
     createdAt: new Date(),
   });
 
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-01T12:00:00Z') });
+  const legacy = await service.exchange('sushi-house', key, false);
   const exchanged = await service.exchange('sushi-house', key);
   const decoded = jwt.decode(exchanged.grant);
+  assert.equal(exchanged.expiresInSeconds, null);
+  assert.equal(decoded.exp, undefined);
+  assert.equal((await service.verifyGrant('sushi-house', legacy.grant)).expiresAt, '2026-11-08T12:00:00.000Z');
+  t.mock.timers.setTime(new Date('2026-12-23T12:00:00Z').getTime());
   const verified = await service.verifyGrant('sushi-house', exchanged.grant);
 
   assert.equal(verified.restaurantId, 8);
   assert.equal(verified.slug, 'sushi-house');
-  assert.equal(verified.expiresAt, new Date(Number(decoded?.exp) * 1000).toISOString());
+  assert.equal(verified.expiresAt, null);
+  await assert.rejects(() => service.verifyGrant('sushi-house', legacy.grant), { statusCode: 404 });
+  await assert.rejects(() => service.verifyGrant('outro', exchanged.grant), { statusCode: 404 });
+  await assert.rejects(() => resolveAccessToken(exchanged.grant));
+  currentHash = 'f'.repeat(64);
+  await assert.rejects(() => service.verifyGrant('sushi-house', exchanged.grant), { statusCode: 404 });
 });
 
 

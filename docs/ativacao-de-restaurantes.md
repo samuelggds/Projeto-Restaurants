@@ -24,7 +24,11 @@ As imagens enviadas servem para identificar os produtos e ler seus dados. A part
 
 Ao solicitar o teste, os produtos revisados e suas imagens ficam vinculados ao cadastro. Na aprovação, eles passam a fazer parte do catálogo da loja. A foto de perfil e os banners iniciais vêm da biblioteca da categoria escolhida.
 
-O dono pode autorizar mensagens de WhatsApp no cadastro. Após aprovação, a mensagem traz o cardápio público, a entrada da equipe e o acompanhamento pelo qual o dono confirma o e-mail para entrar no painel privado. O lembrete de mensalidade usa a mesma autorização e verifica se a fatura continua em aberto antes do envio.
+O endereço público usa o nome da loja, por exemplo `/north-hamburgueria`. Se outra loja já usar o nome, a próxima recebe um sufixo curto como `-2`. Os links antigos que continham o identificador do cadastro encaminham ao novo endereço e preservam o destino, inclusive cardápios, mesas e entrada da equipe.
+
+O dono pode autorizar mensagens de WhatsApp no cadastro. A mensagem de boas-vindas reúne três links, cada um com seu ícone e uma orientação de uso. O dono pode divulgar o cardápio aos clientes, compartilhar a entrada da equipe com os funcionários e guardar o link do proprietário. Nesse último, confirma o e-mail cadastrado para abrir o painel privado.
+
+O endereço privado do painel pode ser usado depois de sete dias e continua válido até o superadministrador substituí-lo ou revogá-lo. Para entrar na conta, o proprietário segue o login e a verificação de segurança configurada. O lembrete de mensalidade usa a mesma autorização do WhatsApp e verifica se a fatura continua em aberto antes do envio.
 
 ## Cadastros do fluxo anterior
 

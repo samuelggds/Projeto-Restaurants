@@ -37,6 +37,7 @@ test('duas contas inéditas leem suas fotos e abrem lojas mesmo com endereços s
     assert.equal(existing.response.status, 409); assert.equal(existing.data.code, 'TRIAL_EMAIL_IN_USE');
   }
   assert.equal(provider.mock.callCount(), 0);
+  const signups: { email: string; menuToken: string; id: string }[] = [];
   for (const email of ['vila_pizza@example.test', 'mesa_dois@example.test']) {
     const menuToken = issueMenuSession(email, randomUUID()).menuToken;
     const result = await preview(menuToken);
@@ -51,8 +52,17 @@ test('duas contas inéditas leem suas fotos e abrem lojas mesmo com endereços s
     const registered = await post('requests', { email, menuToken, menuItems, restaurantName: 'Loja nova', ownerName: 'Dona da loja',
       password: 'PizzaDaCasa!234', whatsapp: '11999990000', category: 'PIZZARIA', plan: 'BASICO', quotedMonthlyFee: 79.9, quotedTrialDays: 7 });
     assert.equal(registered.response.status, 201, JSON.stringify(registered.data));
-    const approved = await apiRequest(app.baseUrl, '/super-admin/signup-requests/' + registered.data.requestId, admin, { method: 'PATCH', json: {decision: 'APPROVED'} });
+    signups.push({ email, menuToken, id: registered.data.requestId });
+  }
+  const approvals = await Promise.all(signups.map(({ id }) =>
+    apiRequest(app.baseUrl, '/super-admin/signup-requests/' + id, admin, { method: 'PATCH', json: {decision: 'APPROVED'} }),
+  ));
+  for (const approved of approvals) {
     assert.equal(approved.response.status, 200, JSON.stringify(approved.data));
+  }
+  const stores = await prisma.restaurant.findMany({where: {email: {in: signups.map(({email}) => email)}}});
+  assert.deepEqual(stores.map(store => store.slug).sort(), ['loja-nova', 'loja-nova-2']);
+  for (const {email, menuToken} of signups) {
     const store = await prisma.restaurant.findUniqueOrThrow({where: {email}});
     assert.equal((await prisma.product.findFirstOrThrow({where: {restaurantId: store.id}})).image, illustration);
     // Case-folding still recognizes the same literal address after approval.
@@ -61,7 +71,18 @@ test('duas contas inéditas leem suas fotos e abrem lojas mesmo com endereços s
     const existing = await preview(menuToken);
     assert.equal(existing.response.status, 409); assert.equal(existing.data.code, 'TRIAL_EMAIL_IN_USE');
     const status = () => post('status', {email, menuToken});
-    assert.ok((await status()).data.adminPath);
+    const adminPath = (await status()).data.adminPath;
+    assert.equal(adminPath.split('/').slice(0, 3).join('/'), '/' + store.slug + '/admin');
+    const otherStore = stores.find(other => other.id !== store.id)!;
+    const crossTenant = await apiRequest(app.baseUrl, '/admin-portal/' + otherStore.slug + '/exchange', undefined, {
+      method: 'POST', json: { key: adminPath.split('/').at(-1) },
+    });
+    assert.equal(crossTenant.response.status, 404);
+    const entry = await apiRequest(app.baseUrl, '/admin-portal/' + store.slug + '/exchange', undefined, {
+      method: 'POST', json: { key: adminPath.split('/').at(-1) },
+    });
+    assert.equal(entry.response.status, 200);
+    assert.equal((await apiRequest(app.baseUrl, '/settings', entry.data.grant)).response.status, 401);
     // A different owner address no longer authorizes delivery of the private portal link.
     await prisma.restaurant.update({where: {id: store.id}, data: {email: email.replace(/[_%]/u, 'z')}});
     const changed = await status();
@@ -70,6 +91,14 @@ test('duas contas inéditas leem suas fotos e abrem lojas mesmo com endereços s
     assert.equal(changed.data.trialEndsAt, undefined);
   }
   assert.equal(provider.mock.callCount(), 2);
+  const duplicateOwner = await prisma.restaurantSignupRequest.create({data: {
+    id: randomUUID(), email: signups[0].email, category: 'PIZZARIA', plan: 'BASICO', trialDays: 7,
+    monthlyFee: 79.9, status: 'PENDING', restaurantName: 'Loja nova', ownerName: 'Mesma conta',
+    whatsapp: '11999990000', passwordHash: await bcrypt.hash('PizzaDaCasa!234', 4),
+  }});
+  assert.equal((await apiRequest(app.baseUrl, '/super-admin/signup-requests/' + duplicateOwner.id,
+    admin, {method: 'PATCH', json: {decision: 'APPROVED'}})).response.status, 409);
+  assert.equal(await prisma.restaurant.count({where: {name: 'Loja nova'}}), 2);
   // The current public form rejects '%', but historic accounts and verified sessions
   // are still compared literally in menu availability and administrative decisions.
   const historical = 'mesa%dois@example.test';
@@ -85,6 +114,42 @@ test('duas contas inéditas leem suas fotos e abrem lojas mesmo com endereços s
   const exists = await preview(historicalToken);
   assert.equal(exists.response.status, 409); assert.equal(exists.data.code, 'TRIAL_EMAIL_IN_USE');
   assert.equal(provider.mock.callCount(), 3);
+});
+
+test('o endereço anterior resolve somente o novo slug e continua reservado à mesma loja', async (t) => {
+  await resetTenantE2EDatabase();
+  const app = await startTenantTestApplication();
+  t.after(() => app.close());
+  const id = randomUUID();
+  const alias = 'cafe-do-centro-' + id.replaceAll('-', '').slice(0, 16);
+  const legacy = await prisma.restaurant.create({data: {
+    name: 'Café do Centro', slug: alias, email: 'cafe@example.test',
+  }});
+  await prisma.restaurantSignupRequest.create({ data: {id, status: 'PENDING', email: legacy.email,
+    ownerName: 'Maria', restaurantName: legacy.name, whatsapp: '11999990000',
+    category: 'RESTAURANTE', plan: 'BASICO', monthlyFee: 79.9, trialDays: 7,
+  }});
+  // During the rolling deploy an older API can still publish the previous slug format.
+  await runtimePrisma.restaurantSignupRequest.update({where: {id}, data: {status: 'APPROVED', restaurantId: legacy.id}});
+  const original = await prisma.restaurant.findUniqueOrThrow({where: {id: legacy.id}});
+  assert.equal(original.slug, 'cafe-do-centro');
+  const other = await prisma.restaurant.create({data: {
+    name: 'Outra loja', slug: 'outra-loja', email: 'outra@example.test',
+  }});
+  const resolve = (slug: string) => apiRequest(app.baseUrl, '/restaurants/legacy-slugs/' + slug);
+  const result = await resolve(alias);
+  assert.equal(result.response.status, 200);
+  assert.deepEqual(result.data, {slug: original.slug});
+  for (const path of [original.slug, other.slug, 'loja-0000000000000000']) {
+    const unknown = await resolve(path);
+    assert.equal(unknown.response.status, 200);
+    assert.deepEqual(unknown.data, {slug: null});
+  }
+  await assert.rejects(prisma.restaurant.update({where: {id: other.id}, data: {slug: alias}}), {code: 'P2002'});
+  await assert.rejects(prisma.restaurant.create({data: {
+    name: 'Loja nova', slug: alias, email: 'nova@example.test',
+  }}), {code: 'P2002'});
+  assert.deepEqual((await resolve(alias)).data, {slug: original.slug});
 });
 
 test('o cadastro verificado solicita abertura gratuita, preserva o prazo ofertado e aguarda aprovação mesmo com autoativação desabilitada', async (t) => {

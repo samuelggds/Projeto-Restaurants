@@ -2,11 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../../contexts/authContext';
 import { persistTenantSlug } from '../../shared/navigation/tenantRouteContext';
-import {
-  exchangeAdminPortalKey,
-  getAdminPortalGrant,
-  verifyAdminPortalGrant,
-} from './domain/adminPortalSession';
+import { exchangeAdminPortalKey } from './domain/adminPortalSession';
 
 type EntryStatus = 'checking' | 'denied' | 'rate-limited' | 'unavailable';
 type EntryState = {
@@ -47,7 +43,6 @@ export default function AdminPortalEntry() {
   const slug = String(restaurantSlug || '').trim().toLowerCase();
   const key = String(accessKey || '').trim();
   const requestKey = `${slug}:${key}`;
-  const entryStartedRef = useRef(false);
   const hadSessionRef = useRef(Boolean(user));
   const logoutRef = useRef(logout);
   const [entryState, setEntryState] = useState<EntryState>({
@@ -60,37 +55,22 @@ export default function AdminPortalEntry() {
   }, [logout]);
 
   useEffect(() => {
-    if (!slug || !key || entryStartedRef.current) return;
-    entryStartedRef.current = true;
+    if (!slug || !key) return;
 
     // Links privados de outro portal representam uma nova fronteira de sessão.
     // A sessão atual (SUPER_ADMIN, ADMIN, funcionário ou cliente) não pode ser
     // reaproveitada no restaurante acessado pelo link.
-    if (hadSessionRef.current) logoutRef.current();
+    if (hadSessionRef.current) {
+      hadSessionRef.current = false;
+      logoutRef.current();
+    }
 
     persistTenantSlug(slug);
     let active = true;
 
-    const enterPortal = async () => {
-      const existingGrant = getAdminPortalGrant(slug);
-      if (existingGrant) {
-        try {
-          const existing = await verifyAdminPortalGrant(slug);
-          if (existing.valid && existing.slug === slug) {
-            if (active) navigate(`/${slug}/admin`, { replace: true });
-            return;
-          }
-        } catch {
-          // Grant ausente, expirado, revogado ou inválido: o backend já recusou e
-          // o fluxo segue para uma nova troca usando o link privado apresentado.
-        }
-      }
-
-      await exchangeAdminPortalKey(slug, key);
+    void exchangeAdminPortalKey(slug, key).then(() => {
       if (active) navigate(`/${slug}/admin`, { replace: true });
-    };
-
-    void enterPortal().catch((error) => {
+    }).catch((error) => {
       if (!active) return;
       const failure = resolveEntryFailure(error);
       setEntryState({ requestKey, ...failure });

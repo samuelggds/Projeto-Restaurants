@@ -5,6 +5,8 @@ import bcrypt from 'bcrypt';
 import sharp from 'sharp';
 import type { RestaurantSignupStatus } from '@prisma/client';
 import authTokenService from '../../modules/auth/services/AuthTokenService.js';
+import adminPortal from '../../modules/adminPortal/services/AdminPortalAccessService.js';
+import auditRetention from '../../modules/audit/jobs/AuditRetentionJob.js';
 import { addBusinessDays } from '../../modules/billing/utils/dateUtils.js';
 import { initialStorefronts } from '../../modules/restaurants/services/initialStorefronts.js';
 import { currentOwnerWhatsappText, queueDueInvoiceWhatsapp } from '../../modules/restaurants/services/ownerWhatsappNotifications.js';
@@ -50,6 +52,39 @@ test('teste gratuito aprovado pelo super admin, edição da vitrine e solicitaç
   const decide = (id: string, token: string | undefined, decision: 'APPROVED' | 'REJECTED', reason?: string) =>
     apiRequest(app.baseUrl, queue + '/' + id, token, { method: 'PATCH', json: { decision, reason } });
 
+  await t.test('a retenção preserva a chave atual e a revogação mesmo após anos', async () => {
+    const restaurant = await prisma.restaurant.create({ data: {
+      name: 'Portal permanente', slug: 'portal-permanente', email: 'retencao@tenant-e2e.test',
+    } });
+    const context = { actorUserId: superAdmin.id, ipAddress: '192.0.2.41', requestId: 'teste-retencao' };
+    const previous = await adminPortal.rotate(restaurant.id, context);
+    const current = await adminPortal.rotate(restaurant.id, context);
+    const oldDate = new Date('2001-01-01T00:00:00Z');
+    // Same timestamp for both rotations exercises the ID tie-breaker used in exchange.
+    const ageEvents = () => prisma.auditLog.updateMany({ where: { restaurantId: restaurant.id }, data: { createdAt: oldDate } });
+    await ageEvents();
+    const grant = await adminPortal.exchange(restaurant.slug, current.key);
+    await auditRetention.execute();
+    const retained = await prisma.auditLog.findMany({ where: {restaurantId: restaurant.id} });
+    assert.deepEqual(retained.map(entry => entry.id), [current.rotationId]);
+    assert.equal(retained[0].userId, null);
+    assert.equal(retained[0].ipAddress, null);
+    assert.equal(retained[0].requestId, null);
+    assert.deepEqual(Object.keys(retained[0].metadata || {}), ['keyHash']);
+    assert.equal((await adminPortal.verifyGrant(restaurant.slug, grant.grant)).valid, true);
+    assert.equal((await adminPortal.exchange(restaurant.slug, current.key)).restaurantId, restaurant.id);
+    await assert.rejects(adminPortal.exchange(restaurant.slug, previous.key), {statusCode: 404});
+
+    await adminPortal.revoke(restaurant.id, context);
+    await ageEvents();
+    await auditRetention.execute();
+    const [revoked] = await prisma.auditLog.findMany({where: {restaurantId: restaurant.id}});
+    assert.equal(revoked.action, 'ADMIN_PORTAL_KEY_REVOKED');
+    assert.equal(revoked.metadata, null);
+    await assert.rejects(adminPortal.exchange(restaurant.slug, current.key), {statusCode: 404});
+    await assert.rejects(adminPortal.verifyGrant(restaurant.slug, grant.grant), {statusCode: 404});
+  });
+
   await t.test('lista somente pedidos enviados e exige SUPER_ADMIN para cada operação', async () => {
     assert.equal((await apiRequest(app.baseUrl, queue)).response.status, 401);
     for (const url of [queue, queue + '?status=APPROVED', queue + '?status=REJECTED']) {
@@ -78,6 +113,12 @@ test('teste gratuito aprovado pelo super admin, edição da vitrine e solicitaç
     await prisma.restaurantSignupRequest.update({ where: { id: pending.id }, data: { menuItems: [
       { name: 'Pizza da Vila', description: 'Massa da casa', price: 44.90, category: 'Pizzas', imageId: asset.id },
     ] } });
+    await prisma.platformSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
+    const directory = '/super-admin/dashboard';
+    assert.equal((await apiRequest(app.baseUrl, directory)).response.status, 401);
+    assert.equal((await apiRequest(app.baseUrl, directory, fixture.tokens.adminA)).response.status, 403);
+    const before = await apiRequest(app.baseUrl, directory, admin);
+    assert.equal(before.response.status, 200, JSON.stringify(before.data).slice(0, 500));
     const approvals = await Promise.all([decide(pending.id, admin, 'APPROVED'), decide(pending.id, admin, 'APPROVED')]);
     for (const result of approvals) assert.equal(result.response.status, 200, JSON.stringify(result.data));
     const row = await prisma.restaurantSignupRequest.findUniqueOrThrow({ where: { id: pending.id } });
@@ -86,6 +127,16 @@ test('teste gratuito aprovado pelo super admin, edição da vitrine e solicitaç
     assert.equal(await prisma.trialSignupMenuAsset.count({ where: { requestId: row.id } }), 0);
     const store = await prisma.restaurant.findUniqueOrThrow({ where: { id: row.restaurantId! } });
     const restaurantId = store.id;
+    const after = await apiRequest(app.baseUrl, directory, admin);
+    assert.equal(after.response.status, 200, JSON.stringify(after.data).slice(0, 500));
+    const listed = after.data.restaurants.find((restaurant: { id: number }) => restaurant.id === restaurantId);
+    assert.equal(listed?.name, pending.restaurantName);
+    assert.equal(listed?.status, 'TRIAL');
+    assert.equal(listed?.subscription.status, 'TESTE');
+    assert.equal(listed?.monthlyOrderRevenue, 0);
+    assert.equal(after.data.metrics.restaurantsTotal, before.data.metrics.restaurantsTotal + 1);
+    assert.equal(after.data.metrics.restaurantsTrial, before.data.metrics.restaurantsTrial + 1);
+    assert.equal(await prisma.order.count({ where: { restaurantId } }), 0);
     assert.equal(await prisma.restaurant.count({ where: { email: pending.email } }), 1);
     assert.equal(await prisma.user.count({ where: { restaurantId } }), 1);
     const owner = await prisma.user.findFirstOrThrow({ where: { restaurantId, role: 'ADMIN' } });

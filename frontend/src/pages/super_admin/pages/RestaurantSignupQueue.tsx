@@ -7,7 +7,7 @@ import * as S from '../SuperAdmin.styles';
 const filters = { PENDING: 'Aguardando análise', APPROVED: 'Aprovadas', REJECTED: 'Recusadas' } as const;
 const refunds = { PENDING: 'Estorno em andamento', REFUNDED: 'Valor estornado', FAILED: 'Falha no estorno' } as const;
 
-export function RestaurantSignupQueue() {
+export function RestaurantSignupQueue({ onApproved }: { onApproved: () => Promise<void> }) {
   const [filter, setFilter] = useState<SignupReviewStatus>('PENDING');
   return <S.Stack>
     <S.Toolbar><label>Mostrar solicitações{' '}
@@ -15,11 +15,11 @@ export function RestaurantSignupQueue() {
         {Object.entries(filters).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
     </label></S.Toolbar>
-    <SignupList key={filter} status={filter} />
+    <SignupList key={filter} status={filter} onApproved={onApproved} />
   </S.Stack>;
 }
 
-function SignupList({ status }: { status: SignupReviewStatus }) {
+function SignupList({ status, onApproved }: { status: SignupReviewStatus; onApproved: () => Promise<void> }) {
   const [entries, setEntries] = useState<SignupApplication[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
@@ -95,7 +95,10 @@ function SignupList({ status }: { status: SignupReviewStatus }) {
         <S.Button disabled={busy} onClick={() => setReview(null)}>Voltar</S.Button></div>
       </> : <div>
         <S.Button $variant="primary" disabled={busy} onClick={() => void run(
-          () => superAdminService.decideSignup(item.id, {decision: 'APPROVED'}),
+          async () => {
+            await superAdminService.decideSignup(item.id, {decision: 'APPROVED'});
+            await onApproved();
+          },
           item.trialDays !== null ? 'Teste gratuito iniciado. O restaurante está liberado.' : 'Abertura aprovada. O restaurante está liberado.',
         )}>Aprovar abertura</S.Button>{' '}
         <S.Button disabled={busy} onClick={() => setReview({id: item.id, reason: ''})}>Recusar</S.Button>

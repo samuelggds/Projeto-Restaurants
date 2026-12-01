@@ -71,12 +71,11 @@ export function ownerWhatsappText(kind: NoticeKind, slug: string, site = process
     return 'GastroNexa · Sua mensalidade chegou ao vencimento e consta em aberto. Para consultar a fatura, confirme seu e-mail e abra o painel do restaurante em ' + tracking;
   }
   return [
-    'GastroNexa · Seu restaurante foi aprovado!',
-    'Divulgue seu cardápio: ' + new URL('/' + slug, origin).href,
-    'Entrada da equipe: ' + new URL('/' + slug + '/team', origin).href,
-    'Painel do proprietário: ' + tracking,
-    'Confirme o e-mail do cadastro para abrir seu painel privado.',
-  ].join('\n');
+    '🎉 *Seu restaurante foi aprovado!* Boas-vindas à GastroNexa!',
+    '🍽️ *Cardápio digital*\nCompartilhe com seus clientes para receber pedidos.\n' + new URL('/' + slug, origin).href,
+    '👥 *Entrada da equipe*\nEnvie este link a quem trabalha com você.\n' + new URL('/' + slug + '/team', origin).href,
+    '🔐 *Painel do proprietário*\nConfirme o e-mail do cadastro para acessar seu painel.\n' + tracking,
+  ].join('\n\n');
 }
 
 export async function currentOwnerWhatsappText(kind: NoticeKind, deduplicationKey: string, destination: string) {

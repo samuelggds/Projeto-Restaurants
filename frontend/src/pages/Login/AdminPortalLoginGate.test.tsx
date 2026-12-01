@@ -18,10 +18,6 @@ vi.mock('./domain/adminPortalSession', () => ({
 }));
 
 import AdminPortalLoginGate from './AdminPortalLoginGate';
-import {
-  ADMIN_ACCESS_NOTICE_VISIBLE_MS,
-  formatAdminAccessRemaining,
-} from './domain/adminPortalAccessNotice';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
   true;
@@ -64,70 +60,28 @@ describe('AdminPortalLoginGate', () => {
     vi.useRealTimers();
   });
 
-  it('mostra dias, horas, minutos e segundos em tempo real', () => {
-    const now = Date.parse('2026-09-30T12:00:00.000Z');
-    const expiresAt = '2026-10-07T11:02:03.000Z';
-
-    expect(formatAdminAccessRemaining(expiresAt, now)).toBe('6d 23h 2m 3s');
-    expect(formatAdminAccessRemaining(expiresAt, now + 1000)).toBe('6d 23h 2m 2s');
-  });
-
-  it('nunca mostra tempo negativo', () => {
-    const expiresAt = '2026-09-30T12:00:00.000Z';
-    expect(formatAdminAccessRemaining(expiresAt, Date.parse(expiresAt) + 5000)).toBe('0s');
-  });
-
-  it('mantém o aviso por 15 segundos e não o reapresenta na mesma montagem', async () => {
-    await act(async () => {
-      renderGate(root);
-      await Promise.resolve();
-      await Promise.resolve();
+  it('mostra o login pelo favorito depois de sete dias sem contagem regressiva', async () => {
+    mocks.verifyAdminPortalGrant.mockResolvedValue({
+      valid: true, restaurantId: 7, slug: 'north-pizza', expiresAt: null,
     });
-
-    expect(ADMIN_ACCESS_NOTICE_VISIBLE_MS).toBe(15_000);
-    expect(container.querySelector('[data-testid="admin-access-window-notice"]')).not.toBeNull();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(14_999);
-    });
-    expect(container.querySelector('[data-testid="admin-access-window-notice"]')).not.toBeNull();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
-    expect(container.querySelector('[data-testid="admin-access-window-notice"]')).toBeNull();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_000);
-    });
+    await act(async () => renderGate(root));
+    await act(async () => { await vi.advanceTimersByTimeAsync(9 * 24 * 60 * 60 * 1000); });
+    expect(container.querySelector('[data-testid="admin-login-stub"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="admin-access-window-notice"]')).toBeNull();
   });
 
-  it('volta a mostrar após remontar sem reiniciar a expiração do acesso', async () => {
-    await act(async () => {
-      renderGate(root);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+  it('continua respeitando o vencimento de grants anteriores e oferece acompanhamento', async () => {
+    await act(async () => renderGate(root));
+    expect(container.querySelector('[data-testid="admin-login-stub"]')).not.toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(Date.parse(EXPIRES_AT) - Date.parse(START_AT)); });
+    expect(container.querySelector('[data-testid="admin-login-stub"]')).toBeNull();
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('/ativar/restaurante?acompanhar=1');
+  });
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(ADMIN_ACCESS_NOTICE_VISIBLE_MS);
-    });
-
-    expect(container.querySelector('[data-testid="admin-access-window-notice"]')).toBeNull();
-
-    act(() => root.unmount());
-    root = createRoot(container);
-
-    await act(async () => {
-      renderGate(root);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    const notice = container.querySelector('[data-testid="admin-access-window-notice"]');
-    expect(notice).not.toBeNull();
-    expect(notice?.textContent).toContain('6d 23h 59m 45s');
-    expect(mocks.verifyAdminPortalGrant).toHaveBeenCalledTimes(2);
+  it('não exibe o login se o servidor recusou o grant', async () => {
+    mocks.verifyAdminPortalGrant.mockRejectedValue(new Error('Página não encontrada.'));
+    await act(async () => renderGate(root));
+    expect(container.querySelector('[data-testid="admin-login-stub"]')).toBeNull();
+    expect(container.textContent).toContain('Abra seu link privado');
   });
 });

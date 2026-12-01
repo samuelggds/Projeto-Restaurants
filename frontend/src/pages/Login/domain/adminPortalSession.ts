@@ -1,4 +1,5 @@
 import api from '../../../Services/api';
+import { readStorage, removeStorage, writeStorage } from '../../../shared/storage/safeStorage';
 
 const sessionKey = (slug: string) => `gastronexa:admin-portal:${slug}`;
 
@@ -6,7 +7,7 @@ export type AdminPortalGrantContext = {
   valid: boolean;
   restaurantId: number;
   slug: string;
-  expiresAt: string;
+  expiresAt: string | null;
 };
 
 let pendingExchange:
@@ -16,16 +17,24 @@ let pendingVerify:
   | { slug: string; grant: string; request: Promise<AdminPortalGrantContext> }
   | null = null;
 
-export function storeAdminPortalGrant(slug: string, grant: string) {
-  sessionStorage.setItem(sessionKey(slug), grant);
+function storeAdminPortalGrant(slug: string, grant: string, persistent: boolean) {
+  const key = sessionKey(slug);
+  if (persistent && writeStorage(key, grant)) {
+    removeStorage(key, 'sessionStorage');
+  } else {
+    writeStorage(key, grant, 'sessionStorage');
+  }
 }
 
 export function getAdminPortalGrant(slug: string) {
-  return sessionStorage.getItem(sessionKey(slug)) || '';
+  return readStorage(sessionKey(slug), 'sessionStorage') || readStorage(sessionKey(slug)) || '';
 }
 
-export function clearAdminPortalGrant(slug: string) {
-  sessionStorage.removeItem(sessionKey(slug));
+function clearAdminPortalGrant(slug: string, grant: string) {
+  const key = sessionKey(slug);
+  for (const area of ['sessionStorage', 'localStorage'] as const) {
+    if (readStorage(key, area) === grant) removeStorage(key, area);
+  }
 }
 
 export function exchangeAdminPortalKey(slug: string, key: string) {
@@ -34,11 +43,11 @@ export function exchangeAdminPortalKey(slug: string, key: string) {
   }
 
   const request = api
-    .post(`/admin-portal/${encodeURIComponent(slug)}/exchange`, { key })
+    .post(`/admin-portal/${encodeURIComponent(slug)}/exchange`, { key, grantVersion: 2 })
     .then((response) => {
       const grant = String(response.data?.grant || '');
       if (!grant) throw new Error('Página não encontrada.');
-      storeAdminPortalGrant(slug, grant);
+      storeAdminPortalGrant(slug, grant, response.data?.expiresInSeconds === null);
       return grant;
     })
     .finally(() => {
@@ -60,19 +69,23 @@ export function verifyAdminPortalGrant(slug: string): Promise<AdminPortalGrantCo
   const request = api
     .post(`/admin-portal/${encodeURIComponent(slug)}/verify`, { grant })
     .then((response) => {
-      const expiresAt = String(response.data?.expiresAt || '');
-      if (!expiresAt || !Number.isFinite(Date.parse(expiresAt))) {
+      const { valid, restaurantId, slug: verifiedSlug, expiresAt } = response.data || {};
+      if (
+        valid !== true || verifiedSlug !== slug || !Number.isSafeInteger(restaurantId) || restaurantId <= 0 ||
+        (expiresAt !== null && (typeof expiresAt !== 'string' || !Number.isFinite(Date.parse(expiresAt))))
+      ) {
+        clearAdminPortalGrant(slug, grant);
         throw new Error('Página não encontrada.');
       }
       return {
-        valid: response.data?.valid === true,
-        restaurantId: Number(response.data?.restaurantId || 0),
-        slug: String(response.data?.slug || ''),
+        valid: true,
+        restaurantId,
+        slug,
         expiresAt,
       };
     })
     .catch((error) => {
-      clearAdminPortalGrant(slug);
+      if ([401, 403, 404].includes(error?.response?.status)) clearAdminPortalGrant(slug, grant);
       throw error;
     })
     .finally(() => {

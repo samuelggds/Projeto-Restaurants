@@ -27,7 +27,8 @@ describe('fila de abertura de restaurantes', () => {
   });
   afterEach(() => { act(() => root.unmount()); container.remove(); });
 
-  const render = () => act(async () => root.render(<RestaurantSignupQueue />));
+  const onApproved = vi.fn(async () => {});
+  const render = () => act(async () => root.render(<RestaurantSignupQueue onApproved={onApproved} />));
   function button(label: string) {
     const result = [...container.querySelectorAll('button')].find(element => element.textContent === label);
     if (!result) throw new Error('Botão ausente: ' + label);
@@ -45,6 +46,7 @@ describe('fila de abertura de restaurantes', () => {
     await act(async () => { approve.click(); approve.click(); });
     expect(api.decideSignup).toHaveBeenCalledTimes(1);
     expect(api.decideSignup).toHaveBeenCalledWith(item.id, { decision: 'APPROVED' });
+    expect(onApproved).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain('O restaurante está liberado');
     expect(container.querySelector('article')).toBeNull();
   });
@@ -65,6 +67,7 @@ describe('fila de abertura de restaurantes', () => {
     expect(button('Confirmar recusa').disabled).toBe(false);
     await act(async () => button('Confirmar recusa').click());
     expect(api.decideSignup).toHaveBeenCalledWith(item.id, { decision: 'REJECTED', reason: 'Dados incompletos' });
+    expect(onApproved).not.toHaveBeenCalled();
     expect(container.textContent).toContain('Solicitação de teste recusada');
     expect(container.textContent).not.toContain('Estorno encaminhado');
   });
