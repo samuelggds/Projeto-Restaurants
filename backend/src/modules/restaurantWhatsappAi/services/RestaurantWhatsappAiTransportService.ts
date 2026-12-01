@@ -1,7 +1,8 @@
+import { naturalCartEnabled, planNaturalCartBatch, type NaturalCartBatch } from '../domain/restaurantWhatsappAiNaturalCartPolicy.js';
 import prisma from '../../../config/prisma.js';
 import { withTenantDbContext } from '../../../database/tenantDbContext.js';
 import { decryptCredential, encryptCredential, isEncryptedCredential } from '../../restaurantSettings/security/credentialEncryption.js';
-import { authorizeRestaurantWhatsappAiConnection, type ConnectionInput } from './RestaurantWhatsappAiCatalogService.js';
+import { authorizeRestaurantWhatsappAiConnection, loadRestaurantWhatsappAiSimpleCatalog, simpleCatalogSnapshot, type ConnectionInput } from './RestaurantWhatsappAiCatalogService.js';
 import { deriveRestaurantWhatsappAiKeys, parseRestaurantWhatsappAiInbound } from '../domain/restaurantWhatsappAiSessionPolicy.js';
 import { MAX_CUSTOMER_TEXT_BYTES } from '../domain/restaurantWhatsappAiPolicy.js';
 import { groupedPreludeCount, restaurantWhatsappAiTransportEnabled } from '../domain/restaurantWhatsappAiTransportPolicy.js';
@@ -91,13 +92,24 @@ async function claim(restaurantId: number) {
     }
     const valid: Payload[] = [];
     for (const item of decoded) { if (!item) break; valid.push(item); }
-    const count = groupedPreludeCount(valid.map(item=>item.inbound));
+    let count = groupedPreludeCount(valid.map(item=>item.inbound));
+    let naturalBatch:NaturalCartBatch|undefined;
+    if(naturalCartEnabled()&&valid.length>1){
+      const catalog=await loadRestaurantWhatsappAiSimpleCatalog(db,restaurantId);
+      if(catalog?.length){
+        const plan=planNaturalCartBatch(valid.map((item,i)=>({...item.inbound,receivedAtMs:rows[i].createdAt.getTime()})),catalog);
+        if(plan){
+          count=valid.length;
+          naturalBatch={...plan,snapshot:simpleCatalogSnapshot(catalog)};
+        }
+      }
+    }
     const keys = rows.slice(0,count).map(row=>row.eventKey);
     const changed = await db.$executeRaw`UPDATE "RestaurantWhatsappAiTransport" SET "status"='PROCESSING',"payload"=NULL,
       "leaseUntil"=CURRENT_TIMESTAMP+INTERVAL '3 minutes' WHERE "restaurantId"=${restaurantId}
       AND "status"='PENDING' AND "eventKey"=ANY(${keys}::text[])`;
     if (changed!==keys.length) throw new Error('Transport claim conflict');
-    return { keys, payload: valid[count-1] };
+    return { keys, payload: valid[count-1], naturalBatch };
   });
 }
 
@@ -109,7 +121,7 @@ export async function processRestaurantWhatsappAiTransport(restaurantId: number)
     const { binding, inbound } = batch.payload;
     if (restaurantWhatsappAiTransportEnabled(restaurantId) &&
         await authorizeRestaurantWhatsappAiConnection(binding)===restaurantId) {
-      const result = await interpretRestaurantWhatsappAiText(binding,envelope(batch.payload));
+      const result = await interpretRestaurantWhatsappAiText(binding,envelope(batch.payload),undefined,undefined,batch.naturalBatch);
       if (result.status==='REPLY') {
         const { sendTenantEvolutionAiReply } = await import('../../../services/evolutionTenantWhatsapp.js');
         status = await sendTenantEvolutionAiReply({restaurantId,...binding,jid:inbound.jid,message:result.body}) ? 'DONE' : 'DISCARDED';

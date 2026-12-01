@@ -2,7 +2,7 @@ import { whatsappAiMayRespond } from '../domain/restaurantWhatsappAiPreferences.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { OrderType } from '@prisma/client';
 import prisma from '../../../config/prisma.js';
-import { withTenantDbContext } from '../../../database/tenantDbContext.js';
+import { withTenantDbContext, type TenantDbClient } from '../../../database/tenantDbContext.js';
 import restaurantAccessService from '../../billing/services/RestaurantAccessService.js';
 import orderPricingService from '../../orders/services/OrderPricingService.js';
 import { isRestaurantOpenForOrders } from '../../orders/utils/restaurantAvailability.js';
@@ -46,58 +46,64 @@ export async function authorizeRestaurantWhatsappAiConnection(input: ConnectionI
   return preferences?.whatsappEnabled && whatsappAiMayRespond(preferences) ? row.restaurantId : null;
 }
 
-async function loadCatalog(restaurantId: number) {
-  return withTenantDbContext(restaurantId, async (db) => {
-    const settings = await db.restaurantSettings.findUnique({
-      where: { restaurantId },
-      select: {
-        whatsappEnabled: true,
-        acceptsPickup: true,
-        isOpenForOrders: true,
-        businessHours: true,
-        timezone: true,
-        restaurant: { select: { active: true } },
-      },
-    });
-    if (!settings?.restaurant.active || !settings.whatsappEnabled || !settings.acceptsPickup ||
-        !isRestaurantOpenForOrders(settings.isOpenForOrders, settings.businessHours, new Date(), settings.timezone)) return null;
-    // First pilot intentionally supports simple products only. Do not silently
-    // discard required options, combos, portions or customer customization.
-    const products = await db.product.findMany({
-      where: {
-        restaurantId,
-        active: true,
-        kind: 'STANDARD',
-        saleMode: 'COMPLETE',
-        pricingMode: 'BASE',
-        OR: [{ stock: null }, { stock: { gt: 0 } }],
-        ingredients: { none: {} },
-        optionGroups: { none: {} },
-        compositionItems: { none: {} },
-        comboGroups: { none: {} },
-        portionConfiguration: { is: null },
-      },
-      select: {
-        id: true, restaurantId: true, name: true, price: true,
-        configurationVersion: true,
-        discount: { select: { restaurantId: true, kind: true, value: true, active: true, startsAt: true, endsAt: true } },
-      },
-      orderBy: { id: 'asc' },
-      take: MAX_CATALOG_ITEMS,
-    });
-    const entries: InternalEntry[] = [];
-    for (const product of products) {
-      if (product.restaurantId !== restaurantId ||
-          (product.discount && product.discount.restaurantId !== restaurantId)) continue;
-      const name = safeRestaurantWhatsappMenuName(product.name);
-      if (!name) continue;
-      const pricing = resolveProductBasePricing(product);
-      const priceCents = Math.round(pricing.effectiveBasePrice * 100);
-      if (!Number.isSafeInteger(priceCents) || priceCents < 0) continue;
-      entries.push({ ref: entries.length + 1, name, priceCents, productId: product.id, configurationVersion: product.configurationVersion });
-    }
-    return entries;
+export async function loadRestaurantWhatsappAiSimpleCatalog(db: TenantDbClient, restaurantId: number) {
+  const settings = await db.restaurantSettings.findUnique({
+    where: { restaurantId },
+    select: {
+      whatsappEnabled: true,
+      acceptsPickup: true,
+      isOpenForOrders: true,
+      businessHours: true,
+      timezone: true,
+      restaurant: { select: { active: true } },
+    },
   });
+  if (!settings?.restaurant.active || !settings.whatsappEnabled || !settings.acceptsPickup ||
+      !isRestaurantOpenForOrders(settings.isOpenForOrders, settings.businessHours, new Date(), settings.timezone)) return null;
+  // First pilot intentionally supports simple products only. Do not silently
+  // discard required options, combos, portions or customer customization.
+  const products = await db.product.findMany({
+    where: {
+      restaurantId,
+      active: true,
+      kind: 'STANDARD',
+      saleMode: 'COMPLETE',
+      pricingMode: 'BASE',
+      OR: [{ stock: null }, { stock: { gt: 0 } }],
+      ingredients: { none: {} },
+      optionGroups: { none: {} },
+      compositionItems: { none: {} },
+      comboGroups: { none: {} },
+      portionConfiguration: { is: null },
+    },
+    select: {
+      id: true, restaurantId: true, name: true, price: true,
+      configurationVersion: true,
+      discount: { select: { restaurantId: true, kind: true, value: true, active: true, startsAt: true, endsAt: true } },
+    },
+    orderBy: { id: 'asc' },
+    take: MAX_CATALOG_ITEMS,
+  });
+  const entries: InternalEntry[] = [];
+  for (const product of products) {
+    if (product.restaurantId !== restaurantId ||
+        (product.discount && product.discount.restaurantId !== restaurantId)) continue;
+    const name = safeRestaurantWhatsappMenuName(product.name);
+    if (!name) continue;
+    const pricing = resolveProductBasePricing(product);
+    const priceCents = Math.round(pricing.effectiveBasePrice * 100);
+    if (!Number.isSafeInteger(priceCents) || priceCents < 0) continue;
+    entries.push({ ref: entries.length + 1, name, priceCents, productId: product.id, configurationVersion: product.configurationVersion });
+  }
+  return entries;
+}
+
+async function loadCatalog(restaurantId: number) {
+  return withTenantDbContext(restaurantId, db => loadRestaurantWhatsappAiSimpleCatalog(db, restaurantId));
+}
+
+export function simpleCatalogSnapshot(entries: readonly InternalEntry[]) {
+  return createHash('sha256').update(JSON.stringify(entries)).digest('hex');
 }
 
 /**
@@ -120,6 +126,7 @@ export async function prepareRestaurantWhatsappAiCatalog(input: ConnectionInput,
 
   return {
     catalog,
+    snapshot: simpleCatalogSnapshot(entries),
     resolveSimpleSelection(raw: unknown) {
       const selection = parseRestaurantWhatsappAiSelection(raw, allowedRefs);
       if (!selection) return null;
