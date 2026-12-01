@@ -72,7 +72,7 @@ export function WhatsappConversationControl() {
         </>}
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
-        <small className="help">A troca é aplicada imediatamente após a confirmação, sem alterar os pedidos existentes. Uma montagem não finalizada será descartada. Responda manualmente pelo WhatsApp conectado. Avisos de pedidos são independentes.</small>
+        <small className="help">A troca vale após a confirmação do servidor, sem alterar pedidos existentes. O modo automático depende também da ativação geral da IA. Uma montagem não finalizada será descartada. Responda manualmente pelo WhatsApp conectado. Avisos de pedidos são independentes.</small>
       </Controls>
     </section>
   );

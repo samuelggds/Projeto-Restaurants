@@ -5,6 +5,7 @@ export type ConversationMode='AI'|'MANUAL';
 export function normalizeHandoffPhone(value:unknown):string|null{
   if(typeof value!=='string'||value.length>30||!/^\+?[0-9 ()-]+$/u.test(value))return null;
   let digits=value.replace(/\D/gu,'');
+  if(value.startsWith('+')&&!/^55[1-9]\d{9,10}$/u.test(digits))return null;
   if(/^[1-9]\d{9,10}$/u.test(digits))digits='55'+digits;
   return /^55[1-9]\d{9,10}$/u.test(digits)?digits:null;
 }
