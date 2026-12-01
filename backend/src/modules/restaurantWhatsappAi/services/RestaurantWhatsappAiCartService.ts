@@ -1,3 +1,4 @@
+import { namedCustomizationEnabled, matchNamedProduct, resolveNamedModifiers, emptyNamedChoices, NAMED_DRAFT_PENDING, NAMED_CHOICE_UNAVAILABLE, type NamedCartInput, type NamedChoices } from '../domain/restaurantWhatsappAiNamedCustomizationPolicy.js';
 import { OrderType } from '@prisma/client';
 import { restaurantWhatsappAiCheckoutEnabled, parsePickupCheckoutCommand } from '../domain/restaurantWhatsappAiCheckoutPolicy.js';
 import { parseWhatsappPixCommand } from '../domain/restaurantWhatsappAiPixPolicy.js';
@@ -309,12 +310,14 @@ function summarize(state:CartState,description:string[],prefix='Carrinho para re
     'Nenhum pedido foi criado ou pagamento realizado.'].join('\n');
 }
 function updatedCart(state:CartState,lines:CartLine[],quote:CartQuote|null):CartState {
-  return {...state,lines,quote,token:newCartToken('c'),confirmed:false,proposal:null,configuration:null,delivery:null,deliveryAttempts:0,friendlyMode:null,friendlyPayment:null};
+  return {...state,lines,quote,token:newCartToken('c'),confirmed:false,proposal:null,configuration:null,delivery:null,deliveryAttempts:0,friendlyMode:null,friendlyPayment:null,naturalDraft:null};
 }
 type Operation=CartCommand|{kind:'PROPOSE';lines:CartLine[];extendPending?:boolean};
 
 async function runCart(db:TenantDbClient,restaurantId:number,state:CartState,command:Operation,friendly=false):Promise<CartResult> {
   const unchanged=(body:string)=>({state,body:friendly?friendlyCartError(body):body});
+  if(state.naturalDraft&&command.kind!=='MENU'&&command.kind!=='CLEAR')return unchanged(NAMED_DRAFT_PENDING);
+  if(state.naturalDraft)state={...state,naturalDraft:null};
   if(command.kind==='HELP')return unchanged(CART_HELP);
   if(command.kind==='CLEAR') {
     if(command.token!==state.token)return unchanged(CART_STALE);
@@ -481,7 +484,7 @@ export async function clearRestaurantWhatsappAiCart(db:TenantDbClient,identity:P
  * revision must remain confirmed, unexpired and without an unaccepted proposal. */
 export async function readConfirmedPickupCart(db:TenantDbClient,identity:Identity,token:string) {
   const state=await loadCart(db,identity);
-  if(!state||state.token!==token||!state.confirmed||!state.quote||state.proposal||!state.lines.length)return null;
+  if(!state||state.token!==token||!state.confirmed||!state.quote||state.proposal||state.naturalDraft||!state.lines.length)return null;
   return state;
 }
 
@@ -607,10 +610,142 @@ export type FriendlyResolution = {kind:'REPLY';body:string}|{kind:'PIX';command:
 /** The active conversation row is held by the caller. The customer's phrase
  * resolves only against that conversation's structured, unexpired state.
  * Neither the model nor the user supplies a revision, tenant or DB ID. */
+/** Only called while the authenticated conversation row is locked.
+ * Names are mapped to the current tenant catalog; no model or external IDs. */
+async function namedProducts(db:TenantDbClient,restaurantId:number){
+  const rows=await db.product.findMany({where:{restaurantId,active:true,OR:[{stock:null},{stock:{gt:0}}]},
+    select:{id:true,name:true},orderBy:{id:'asc'},take:101});
+  // A truncated set cannot establish name uniqueness.
+  return rows.length<=100?rows:null;
+}
+function asCartChoices(choices:NamedChoices):CartChoices{
+  return {...choices,quantities:[],combos:[]};
+}
+function lineNamedChoices(config:Config,line:CartLine):NamedChoices|null{
+  if(line.optionQuantities.length||line.comboSelections.length)return null;
+  const refs=(kind:Choice['kind'],ids:number[])=>ids.map(id=>config.choices.find(c=>c.kind===kind&&c.id===id)?.ref);
+  const options=[...refs('LEGACY',line.ingredientIds),...refs('OPTION',line.optionIds)];
+  const remove=refs('REMOVE',line.removedCompositionItemIds);
+  const portions=refs('PORTION',line.portions.map(p=>p.optionId));
+  if([...options,...remove,...portions].some(ref=>ref===undefined))return null;
+  return {options:options as number[],remove:remove as number[],portions:portions as number[]};
+}
+function namedReset(state:CartState):CartState{
+  return {...state,token:newCartToken('c'),confirmed:false,proposal:null,configuration:null,
+    delivery:null,deliveryAttempts:0,friendlyMode:null,friendlyPayment:null,naturalDraft:null};
+}
+async function proposeNamedLines(db:TenantDbClient,identity:Identity,state:CartState,lines:CartLine[]){
+  const priced=await quoteCart(db,identity.restaurantId,lines);
+  if(!priced)return null;
+  const next={...namedReset(state),proposal:{token:newCartToken('p'),lines,quote:priced.quote}};
+  await saveCart(db,identity,next);
+  return ['Tudo certo! 😋','🛒 *Sugestão para seu carrinho:*',...priced.descriptions,
+    '💰 Total dos produtos: '+money(priced.quote.totalCents),
+    'Confira os itens e responda "pode adicionar" para aceitar esta versão. Ainda não registrei o pedido.'].join('\n\n');
+}
+async function saveNamedDraft(db:TenantDbClient,identity:Identity,state:CartState,config:Config,
+  quantity:number|null,choices:NamedChoices){
+  await saveCart(db,identity,{...namedReset(state),naturalDraft:{entry:{productId:config.product.id,fingerprint:config.fingerprint},
+    quantity,choices,expiresAtMs:Date.now()+5*60_000}});
+  if(quantity===null)return '😋 *'+config.name+'* — quantas unidades você deseja? Responda, por exemplo, "duas".';
+  return ['Vamos completar sua montagem de *'+config.name+'*! 😊',...config.instructions,
+    ...config.choices.map(c=>c.description),
+    'Diga as opções pelos nomes, por exemplo "com queijo extra" ou "sem cebola", se estiverem disponíveis.',
+    'Ainda não adicionei o item.'].join('\n\n');
+}
+async function finishNamedDraft(db:TenantDbClient,identity:Identity,state:CartState,config:Config,
+  quantity:number|null,choices:NamedChoices){
+  if(quantity!==null){
+    const line=makeLine(config,quantity,asCartChoices(choices));
+    const lines=line&&appendCartLines(state.lines,[line]);
+    if(lines){
+      const proposal=await proposeNamedLines(db,identity,state,lines);
+      if(proposal)return proposal;
+    }
+  }
+  return saveNamedDraft(db,identity,state,config,quantity,choices);
+}
+
+export async function resolveNamedCustomization(db:TenantDbClient,identity:Identity,input:NamedCartInput):Promise<string|null>{
+  if(!namedCustomizationEnabled())return null;
+  const state=await loadCart(db,identity);
+  if(!state)return FRIENDLY_STALE;
+  const {restaurantId}=identity;
+  const draft=state.naturalDraft;
+  if(input.kind==='COUNT'&&!draft)return null;
+  if(!await available(db,restaurantId))return draft||input.kind!=='SELECT'?FRIENDLY_UNAVAILABLE:null;
+  if(draft){
+    if(draft.expiresAtMs<=Date.now())return 'Sua montagem expirou. 😊 Envie "ver cardápio" para começar outra seleção.';
+    const config=await getConfig(db,restaurantId,draft.entry.productId);
+    if(!config||config.fingerprint!==draft.entry.fingerprint)return FRIENDLY_STALE+' Envie "ver cardápio" para reiniciar a montagem.';
+    if(input.kind==='COUNT')return finishNamedDraft(db,identity,state,config,input.quantity,draft.choices);
+    if(input.kind==='MODIFIERS'){
+      const choices=resolveNamedModifiers(input.phrase,config.choices,draft.choices);
+      return choices?finishNamedDraft(db,identity,state,config,draft.quantity,choices):NAMED_CHOICE_UNAVAILABLE;
+    }
+    return NAMED_DRAFT_PENDING;
+  }
+  if(input.kind==='SELECT'){
+    const products=await namedProducts(db,restaurantId);
+    const match=products&&matchNamedProduct(input.phrase,products);
+    if(!match)return /\b(?:sem|com|metade)\b/u.test(input.phrase)?NAMED_CHOICE_UNAVAILABLE:null;
+    const config=await getConfig(db,restaurantId,match.product.id);
+    if(!config)return FRIENDLY_UNAVAILABLE;
+    // Existing simple, explicit-quantity selection belongs to 10A.
+    if(input.quantity!==null&&!match.modifiers&&config.product.kind==='STANDARD'&&
+       config.product.saleMode==='COMPLETE'&&!config.choices.length)return null;
+    if(state.proposal)return 'Você já tem uma sugestão pendente. 😊 Aceite-a ou limpe o carrinho antes de iniciar outra montagem.';
+    if(config.product.kind==='COMBO')return 'Para montar esse combo, envie "ver cardápio" e escolha as opções do item.';
+    const choices=match.modifiers?resolveNamedModifiers(match.modifiers,config.choices):emptyNamedChoices();
+    if(!choices)return NAMED_CHOICE_UNAVAILABLE;
+    return finishNamedDraft(db,identity,state,config,input.quantity,choices);
+  }
+  const base=state.proposal?.lines??state.lines;
+  if(!base.length)return 'Ainda não tenho um item selecionado. 😊 Informe primeiro o produto e a quantidade.';
+  const prior=await quoteCart(db,restaurantId,base);
+  if(!prior||prior.quote.fingerprint!==(state.proposal?.quote??state.quote)?.fingerprint)return FRIENDLY_STALE;
+  const configs=await Promise.all(base.map(line=>getConfig(db,restaurantId,line.productId)));
+  if(configs.some((config,i)=>!config||config.fingerprint!==base[i].fingerprint))return FRIENDLY_STALE;
+  let index=-1;
+  if(input.kind==='MODIFIERS'){
+    // A context-only change must not guess which item or which unit to edit.
+    if(base.length!==1||base[0].quantity!==1)return 'Qual item você quer personalizar? 😊 Para evitar enganos, informe um item por vez ou peça um atendente.';
+    index=0;
+  }else if(input.kind==='REPLACE'||input.kind==='CHANGE_COUNT'){
+    const name=input.kind==='REPLACE'?input.from:input.name;
+    const matches=configs.flatMap((config,i)=>config&&matchNamedProduct(name,[config],false)?[i]:[]);
+    if(matches.length!==1)return 'Não consegui identificar um único item com esse nome no carrinho. 😊 Envie "ver carrinho".';
+    index=matches[0];
+  }else return null;
+  const line=base[index],config=configs[index]!;
+  let next:CartLine|null=null;
+  if(input.kind==='CHANGE_COUNT')next={...line,quantity:input.quantity};
+  if(input.kind==='MODIFIERS'){
+    const existing=lineNamedChoices(config,line);
+    const choices=existing&&resolveNamedModifiers(input.phrase,config.choices,existing);
+    if(choices)next=makeLine(config,line.quantity,asCartChoices(choices));
+  }
+  if(input.kind==='REPLACE'){
+    const products=await namedProducts(db,restaurantId);
+    const match=products&&matchNamedProduct(input.to,products,false);
+    const target=match&&await getConfig(db,restaurantId,match.product.id);
+    // A replacement must not silently choose required options on another item.
+    if(!target||target.product.id===line.productId||target.product.kind!=='STANDARD'||
+       target.product.saleMode!=='COMPLETE'||target.choices.length)
+      return 'Não consegui validar a troca por um produto simples disponível. 😊 Nenhum item foi alterado.';
+    next=makeLine(target,line.quantity);
+  }
+  if(!next)return NAMED_CHOICE_UNAVAILABLE;
+  const candidate=base.map((item,i)=>i===index?next!:item);
+  const lines=validateCartLines(candidate);
+  return lines?await proposeNamedLines(db,identity,state,lines)??NAMED_CHOICE_UNAVAILABLE:NAMED_CHOICE_UNAVAILABLE;
+}
+
 export async function resolveFriendlyCart(db:TenantDbClient,identity:Identity,intent:FriendlyIntent):Promise<FriendlyResolution>{
   const reply=(body:string):FriendlyResolution=>({kind:'REPLY',body});
   const state=await loadCart(db,identity);
   if(!state)return reply(FRIENDLY_STALE);
+  if(state.naturalDraft&&intent.kind!=='MENU'&&intent.kind!=='CLEAR')return reply(NAMED_DRAFT_PENDING);
   if(intent.kind==='HELP'||intent.kind==='STATUS')return reply(FRIENDLY_HELP);
   let command=resolveFriendlyCartCommand(intent,state);
   if(intent.kind==='CUSTOM'&&state.configuration){

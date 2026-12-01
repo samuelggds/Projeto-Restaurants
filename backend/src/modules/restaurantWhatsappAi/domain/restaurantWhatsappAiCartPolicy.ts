@@ -31,13 +31,19 @@ const stateSchema = z.object({
   configuration:z.object({token:token('o'),entry}).strict().nullable(),
   token:token('c'), lines:linesSchema, quote:quoteSchema.nullable(), confirmed:z.boolean(),
   proposal:z.object({token:token('p'),lines:linesSchema,quote:quoteSchema}).strict().nullable(),
+  naturalDraft:z.object({entry,quantity:qty.nullable(),choices:z.object({
+    options:z.array(z.number().int().min(1).max(MAX_CONFIGURATION_CHOICES)).max(MAX_CONFIGURATION_CHOICES),
+    remove:z.array(z.number().int().min(1).max(MAX_CONFIGURATION_CHOICES)).max(MAX_CONFIGURATION_CHOICES),
+    portions:z.array(z.number().int().min(1).max(MAX_CONFIGURATION_CHOICES)).max(10),
+  }).strict(),expiresAtMs:z.number().int().positive()}).strict().nullable().optional(),
   delivery:deliveryDraftSchema.nullable().optional(),
   deliveryAttempts:z.number().int().min(0).max(MAX_DELIVERY_QUOTE_ATTEMPTS).optional(),
   friendlyMode:z.enum(['PICKUP','DELIVERY']).nullable().optional(),
   friendlyPayment:z.object({mode:z.enum(['PICKUP','DELIVERY']),method:z.enum(['PIX','CASH']),cartToken:token('c'),
     deliveryCode:token('d').nullable(),amountCents:z.number().int().positive().max(200000000000),
     expiresAtMs:z.number().int().positive()}).strict().nullable().optional(),
-}).strict().refine(state=>!state.confirmed || (state.lines.length>0 && state.quote!==null));
+}).strict().refine(state=>(!state.confirmed || (state.lines.length>0 && state.quote!==null))&&
+  (!state.naturalDraft||(!state.confirmed&&!state.proposal&&!state.friendlyPayment&&!state.delivery)));
 export type CartLine = z.infer<typeof lineSchema>;
 export type CartQuote = z.infer<typeof quoteSchema>;
 export type CartState = z.infer<typeof stateSchema>;
