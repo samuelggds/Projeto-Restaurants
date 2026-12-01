@@ -1,9 +1,13 @@
+import {withTenantDbContext} from '../../database/tenantDbContext.js';
+import {claimRestaurantWhatsappAiInbound} from '../../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiConversationService.js';
+import {queueRestaurantWhatsappAiInbound} from '../../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiTransportService.js';
+import {whatsappContactKey} from '../../modules/restaurantWhatsappAi/domain/restaurantWhatsappAiHandoffPolicy.js';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
 import {interpretRestaurantWhatsappAiText, type RestaurantWhatsappAiTextCompletion} from '../../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiTextService.js';
 import {prepareRestaurantWhatsappAiCatalog} from '../../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiCatalogService.js';
-import {prisma,runtimePrisma,resetTenantE2EDatabase,seedTenantE2EFixture} from './tenantE2EHarness.js';
+import {prisma,runtimePrisma,resetTenantE2EDatabase,seedTenantE2EFixture,startTenantTestApplication,apiRequest} from './tenantE2EHarness.js';
 
 test('friendly checkout keeps revisions private and requires exact explicit amount', {timeout:120_000}, async()=>{
   const env={RESTAURANT_WHATSAPP_AI_ENABLED:'true',RESTAURANT_WHATSAPP_AI_CHECKOUT_ENABLED:'true',
@@ -139,6 +143,100 @@ test('friendly checkout keeps revisions private and requires exact explicit amou
     assert.equal(await prisma.auditLog.count({where:{restaurantId:a,action:'WHATSAPP_CUSTOMER_CANCELLED_ORDER',resource:'Order:'+original.id}}),1);
     assert.equal(calls,0);
   }finally{
+    for(const [key,value] of Object.entries(previous)){
+      if(value===undefined)delete process.env[key];else process.env[key]=value;
+    }
+    await resetTenantE2EDatabase();
+    await Promise.all([prisma.$disconnect(),runtimePrisma.$disconnect()]);
+  }
+});
+
+test('admin controls only its customer conversation and discards queued messages before switching', {timeout:120_000},async()=>{
+  const env={
+    RESTAURANT_WHATSAPP_AI_ENABLED:'true',RESTAURANT_WHATSAPP_AI_FRIENDLY_ENABLED:'true',
+    RESTAURANT_WHATSAPP_AI_TRANSPORT_ENABLED:'true',RESTAURANT_WHATSAPP_AI_NATURAL_CART_ENABLED:'true',
+    RESTAURANT_WHATSAPP_AI_PILOT_IDS:'',RESTAURANT_WHATSAPP_AI_IDENTITY_KEY:'12'.repeat(32),
+    CREDENTIAL_ENCRYPTION_KEY:'34'.repeat(32),
+  };
+  const previous=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
+  await resetTenantE2EDatabase();
+  const fixture=await seedTenantE2EFixture();
+  const runtime=await startTenantTestApplication();
+  try{
+    const a=fixture.restaurants.a.id,b=fixture.restaurants.b.id;
+    Object.assign(process.env,{...env,RESTAURANT_WHATSAPP_AI_PILOT_IDS:[a,b].join(',')});
+    await prisma.restaurantSettings.updateMany({where:{restaurantId:{in:[a,b]}},data:{
+      whatsappEnabled:true,acceptsPickup:true,isOpenForOrders:true}});
+    const inputA={instanceName:['gastronexa-test',a,'0123456789abcdef'].join('-'),webhookToken:'a'.repeat(64)};
+    const inputB={instanceName:['gastronexa-test',b,'fedcba9876543210'].join('-'),webhookToken:'b'.repeat(64)};
+    for(const [restaurantId,input] of [[a,inputA],[b,inputB]] as const){
+      const hash=createHash('sha256').update(input.webhookToken).digest('hex');
+      await prisma.$executeRaw`INSERT INTO "RestaurantWhatsappConnection" ("restaurantId","provider","externalInstanceId","instanceTokenCiphertext","webhookSecretHash","status")
+        VALUES (${restaurantId},'EVOLUTION',${input.instanceName},'fixture-only',${hash},'CONNECTED')`;
+    }
+    const phone='5585999991234',other='5585888881234';
+    const message=(input:typeof inputA,id:string,text:string,sender=phone,timestamp=Math.floor(Date.now()/1000))=>({
+      event:'messages.upsert',instance:input.instanceName,data:{key:{id,remoteJid:sender+'@s.whatsapp.net',fromMe:false},
+        messageTimestamp:timestamp,message:{conversation:text}}});
+    const fake:RestaurantWhatsappAiTextCompletion=async()=>{throw new Error('Unexpected model call');};
+    const send=(input:typeof inputA,id:string,text:string,sender=phone,timestamp?:number)=>
+      interpretRestaurantWhatsappAiText(input,message(input,id,text,sender,timestamp),fake);
+    const request=(path:string,token:string|undefined,json:unknown)=>
+      apiRequest(runtime.baseUrl,'/settings/whatsapp/ai/conversation/'+path,token,{method:'POST',json});
+    const mode=(token:string,from:'AI'|'MANUAL',to:'AI'|'MANUAL')=>
+      request('mode',token,{phone,expectedMode:from,mode:to});
+    const lookup=async(token:string)=>{
+      const result=await request('lookup',token,{phone});
+      assert.equal(result.response.status,200,JSON.stringify(result.data));
+      return result.data;
+    };
+    assert.equal((await request('lookup',undefined,{phone})).response.status,401);
+    assert.equal((await request('mode',fixture.tokens.customerA,{phone,mode:'MANUAL',expectedMode:'AI'})).response.status,403);
+    assert.equal((await request('mode',fixture.tokens.adminB,{phone,mode:'MANUAL',expectedMode:'AI',restaurantId:a})).response.status,400);
+    assert.equal((await send(inputA,'proposal','quero 1 Produto A')).status,'REPLY');
+    assert.equal((await send(inputB,'greeting','oi')).status,'REPLY');
+    assert.equal((await lookup(fixture.tokens.adminA)).mode,'AI');
+    const active=await claimRestaurantWhatsappAiInbound(inputA,message(inputA,'active','oi'));
+    assert.equal(active.status,'CLAIMED');
+    if(active.status!=='CLAIMED')throw new Error('Expected active claim');
+    assert.equal((await mode(fixture.tokens.adminA,'AI','MANUAL')).response.status,409);
+    assert.equal(await active.finish('AWAITING_DETAILS'),true);
+    const pending=message(inputA,'pending','e mais 1 Produto A');
+    assert.equal(await queueRestaurantWhatsappAiInbound(a,inputA,pending),true);
+    assert.equal((await mode(fixture.tokens.adminA,'AI','MANUAL')).response.status,200);
+    assert.equal((await lookup(fixture.tokens.adminA)).mode,'MANUAL');
+    assert.equal((await lookup(fixture.tokens.adminB)).mode,'AI');
+    const blocked=message(inputA,'during-manual','oi');
+    assert.equal(await queueRestaurantWhatsappAiInbound(a,inputA,blocked),false);
+    assert.deepEqual(await send(inputA,'during-manual-direct','oi'),{status:'NO_REPLY'});
+    assert.equal((await send(inputA,'other-customer','oi',other)).status,'REPLY');
+    assert.equal((await send(inputB,'other-tenant','oi')).status,'REPLY');
+    const key=whatsappContactKey(a,phone+'@s.whatsapp.net');
+    assert.ok(key);
+    const rows=await withTenantDbContext(a,db=>db.$queryRaw<Array<{status:string;payload:string|null}>>`
+      SELECT "status","payload" FROM "RestaurantWhatsappAiTransport" WHERE "restaurantId"=${a} AND "contactKey"=${key}`);
+    assert.equal(rows.length,2);
+    for(const row of rows)assert.deepEqual(row,{status:'DISCARDED',payload:null});
+    assert.deepEqual(await runtimePrisma.$queryRaw`SELECT "contactKey" FROM "RestaurantWhatsappAiContactControl"`,[]);
+    assert.deepEqual(await withTenantDbContext(b,db=>db.$queryRaw`SELECT "contactKey" FROM "RestaurantWhatsappAiContactControl" WHERE "restaurantId"=${a}`),[]);
+    assert.equal((await mode(fixture.tokens.adminA,'AI','MANUAL')).response.status,409);
+    const beforeResume=Math.floor(Date.now()/1000);
+    assert.equal((await mode(fixture.tokens.adminA,'MANUAL','AI')).response.status,200);
+    assert.equal((await lookup(fixture.tokens.adminA)).mode,'AI');
+    assert.equal(await queueRestaurantWhatsappAiInbound(a,inputA,pending),false);
+    assert.deepEqual(await send(inputA,'delayed','oi',phone,beforeResume-1),{status:'NO_REPLY'});
+    const fresh=Math.floor(Date.now()/1000)+2;
+    const after=await send(inputA,'after-resume','ver carrinho',phone,fresh);
+    assert.equal(after.status,'REPLY');
+    if(after.status==='REPLY')assert.match(after.body,/vazio/u);
+    assert.equal(await prisma.auditLog.count({where:{restaurantId:a,action:'WHATSAPP_AI_CONVERSATION_MODE_CHANGED'}}),2);
+    assert.equal(await prisma.auditLog.count({where:{restaurantId:b,action:'WHATSAPP_AI_CONVERSATION_MODE_CHANGED'}}),0);
+    // A genuine customer handoff remains sticky until an authorized release.
+    assert.equal((await send(inputA,'human','atendente',phone,fresh)).status,'REPLY');
+    assert.equal((await lookup(fixture.tokens.adminA)).mode,'MANUAL');
+    assert.equal((await mode(fixture.tokens.adminA,'MANUAL','AI')).response.status,200);
+  }finally{
+    await runtime.close();
     for(const [key,value] of Object.entries(previous)){
       if(value===undefined)delete process.env[key];else process.env[key]=value;
     }

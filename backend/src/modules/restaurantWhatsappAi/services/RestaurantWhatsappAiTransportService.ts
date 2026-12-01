@@ -1,3 +1,5 @@
+import { whatsappContactKey } from '../domain/restaurantWhatsappAiHandoffPolicy.js';
+import { lockWhatsappTransport, whatsappContactAllowsInbound } from './RestaurantWhatsappAiHandoffService.js';
 import { naturalCartEnabled, planNaturalCartBatch, type NaturalCartBatch } from '../domain/restaurantWhatsappAiNaturalCartPolicy.js';
 import prisma from '../../../config/prisma.js';
 import { withTenantDbContext } from '../../../database/tenantDbContext.js';
@@ -29,17 +31,21 @@ export async function queueRestaurantWhatsappAiInbound(restaurantId: number, bin
   if (!inbound || (inbound.text && Buffer.byteLength(inbound.text, 'utf8') > MAX_CUSTOMER_TEXT_BYTES)) return false;
   const keys = deriveRestaurantWhatsappAiKeys({ restaurantId, instance: binding.instanceName,
     webhookToken: binding.webhookToken, jid: inbound.jid, messageId: inbound.messageId });
-  if (!keys) return false;
+  const contactKey=whatsappContactKey(restaurantId,inbound.jid);
+  if (!keys||!contactKey) return false;
   const payload = encryptCredential(JSON.stringify({ binding, inbound }), aad(restaurantId, keys.eventKey));
   if (!payload || !isEncryptedCredential(payload)) return false;
   return withTenantDbContext(restaurantId, async db => {
+    await lockWhatsappTransport(db,restaurantId);
     const settings = await db.restaurantSettings.findUnique({ where: { restaurantId }, select: { whatsappAiEnabled: true, whatsappEnabled: true } });
     if (!settings?.whatsappAiEnabled || !settings.whatsappEnabled) return false;
+    const allowed=await whatsappContactAllowsInbound(db,restaurantId,contactKey,inbound.timestamp);
     const inserted = await db.$executeRaw`
-      INSERT INTO "RestaurantWhatsappAiTransport" ("restaurantId","eventKey","conversationKey","messageAt","payload")
-      VALUES (${restaurantId},${keys.eventKey},${keys.conversationKey},${BigInt(inbound.timestamp)},${payload})
+      INSERT INTO "RestaurantWhatsappAiTransport" ("restaurantId","eventKey","conversationKey","contactKey","messageAt","payload","status")
+      VALUES (${restaurantId},${keys.eventKey},${keys.conversationKey},${contactKey},${BigInt(inbound.timestamp)},
+        ${allowed?payload:null},${allowed?'PENDING':'DISCARDED'})
       ON CONFLICT ("restaurantId","eventKey") DO NOTHING`;
-    return inserted === 1;
+    return allowed&&inserted === 1;
   });
 }
 
@@ -57,9 +63,9 @@ function decode(restaurantId: number, row: QueueRow): Payload | null {
 
 async function claim(restaurantId: number) {
   return withTenantDbContext(restaurantId, async db => {
-    await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'restaurant-whatsapp-ai-transport:'+restaurantId},0))::text`;
+    await lockWhatsappTransport(db,restaurantId);
     await db.$executeRaw`UPDATE "RestaurantWhatsappAiTransport" SET "status"='DISCARDED',"payload"=NULL
-      WHERE "restaurantId"=${restaurantId} AND "status"='PENDING' AND "createdAt"<CURRENT_TIMESTAMP-INTERVAL '5 minutes'`;
+      WHERE "restaurantId"=${restaurantId} AND "status"='PENDING' AND ("contactKey" IS NULL OR "createdAt"<CURRENT_TIMESTAMP-INTERVAL '5 minutes')`;
     await db.$executeRaw`UPDATE "RestaurantWhatsappAiTransport" SET "status"='UNCERTAIN',"leaseUntil"=NULL
       WHERE "restaurantId"=${restaurantId} AND "status"='PROCESSING' AND "leaseUntil"<CURRENT_TIMESTAMP`;
     await db.$executeRaw`DELETE FROM "RestaurantWhatsappAiTransport" WHERE "restaurantId"=${restaurantId}
