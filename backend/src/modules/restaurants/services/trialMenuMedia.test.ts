@@ -17,27 +17,30 @@ async function png(width: number, height: number) {
   return (await sharp({ create: { width, height, channels: 3, background: '#884936' } }).png().toBuffer()).toString('base64');
 }
 
-test('gera uma única foto em alta qualidade com os dados revisados e descarta campos externos', async (t) => {
-  const generated = await png(1024, 1024);
+test('gera e preserva uma foto nativa de 2048 pixels usando somente nome e descrição', async (t) => {
+  const generated = await png(2048, 2048);
   let request: Record<string, unknown> = {};
   const api = mockProvider(t, (body) => {
     request = body;
     return Response.json({ data: [{ b64_json: generated }] });
   });
-  const details = { name: 'Filé acebolado', description: 'Tiras de carne com cebola roxa.', category: 'Pratos', email: 'owner@example.test' };
+  const details = { name: 'Filé acebolado', description: 'Tiras de carne com cebola roxa.', category: 'Almoço executivo', email: 'owner@example.test', image: 'data:image/png;base64,AAAA' };
   const image = await trialMenuMedia.generate(details);
   assert.equal(api.mock.callCount(), 1);
   assert.equal(request.model, 'gpt-image-2.6-sunburst');
   assert.equal(request.quality, 'high');
-  assert.equal(request.size, '1024x1024');
+  assert.equal(request.size, '2048x2048');
   assert.equal(request.n, 1);
-  assert.ok(String(request.prompt).includes(details.name));
-  assert.ok(String(request.prompt).includes(details.description));
-  assert.ok(!String(request.prompt).includes(details.email));
+  assert.equal(request.output_format, 'png');
+  assert.equal(new URL(String(api.mock.calls[0].arguments[0])).pathname, '/v1/images/generations');
+  assert.deepEqual(JSON.parse(String(request.prompt).split('\n').at(-1)!), { name: details.name, description: details.description });
+  assert.ok(!JSON.stringify(request).includes(details.email));
+  assert.ok(!JSON.stringify(request).includes(details.image));
+  assert.ok(!JSON.stringify(request).includes(details.category));
   assert.match(image, /^data:image\/webp;base64,/u);
   const meta = await sharp(Buffer.from(image.split(',')[1], 'base64')).metadata();
-  assert.equal(meta.width, 1024);
-  assert.equal(meta.height, 1024);
+  assert.equal(meta.width, 2048);
+  assert.equal(meta.height, 2048);
 });
 
 test('rejeita dados inválidos e produtos de marca antes de chamar o provedor', async (t) => {
@@ -51,10 +54,11 @@ test('rejeita dados inválidos e produtos de marca antes de chamar o provedor', 
   assert.equal(api.mock.callCount(), 0);
 });
 
-test('a leitura usa uma única foto normalizada, limita tokens e deixa preço ilegível para revisão', async (t) => {
+test('a leitura de um prato extrai os dados para revisão e descarta a imagem enviada', async (t) => {
   const api = mockProvider(t, (body) => {
     assert.equal(body.max_completion_tokens, 4096);
     assert.match(JSON.stringify(body.messages), /data:image\/webp;base64/u);
+    assert.doesNotMatch(JSON.stringify(body.messages), /photoBounds/u);
     return Response.json({ choices: [{ message: { content: JSON.stringify({
       complete: true, items: [{ name: 'Pastel', price: null, confidence: 0.8, uncertainFields: ['price'] }],
     }) } }] });
@@ -63,7 +67,7 @@ test('a leitura usa uma única foto normalizada, limita tokens e deixa preço il
   assert.equal(item.name, 'Pastel');
   assert.equal(item.price, null);
   assert.ok(item.uncertainFields.includes('price'));
-  assert.match(item.image, /^data:image\/webp;base64,/u);
+  assert.equal(item.image, null);
   assert.equal(api.mock.callCount(), 1);
 });
 
@@ -72,6 +76,7 @@ test('a leitura de 100 variantes preserva nomes, descrições e preços; limites
   const items = Array.from({ length: 100 }, (_, index) => ({
     name: 'Pastel ' + index, category: 'Pastéis', description: 'Pastel tamanho ' + index,
     price: index === 1 ? null : 12.50, confidence: 0.9, uncertainFields: index === 1 ? ['price'] : [],
+    photoBounds: { x: 0, y: 0, height: 1, width: 1 },
   }));
   const providerResults = [
     { finish_reason: 'stop', message: { content: JSON.stringify({ complete: true, items }) } },
@@ -82,6 +87,7 @@ test('a leitura de 100 variantes preserva nomes, descrições e preços; limites
     assert.equal(body.max_completion_tokens, 16_384);
     assert.equal(body.model, process.env.OPENAI_SIGNUP_VISION_MODEL || process.env.OPENAI_VISION_MODEL || 'gpt-6.2-astra');
     const prompt = JSON.stringify(body.messages);
+    assert.doesNotMatch(prompt, /photoBounds/u);
     assert.match(prompt, /coluna por coluna/u);
     assert.match(prompt, /preço à variante correta/u);
     assert.match(prompt, /descrição curta/u);
@@ -89,6 +95,7 @@ test('a leitura de 100 variantes preserva nomes, descrições e preços; limites
   });
   const result = await trialMenuMedia.extract(image, 'menu');
   assert.deepEqual(result.map(i => [i.name, i.description, i.price]), items.map(i => [i.name, i.description, i.price]));
+  assert.ok(result.every(item => item.image === null));
   for (let i = 0; i < 2; i++) {
     await assert.rejects(trialMenuMedia.extract(image, 'menu'), error =>
       error instanceof TrialMenuMediaError && error.status === 422 && /frente e verso.*mais próximas/u.test(error.message));
@@ -108,6 +115,7 @@ test('configuração de imagens usa o modelo escolhido; visão sem preço cadast
   const generated = await png(1024, 1024);
   const api = mockProvider(t, body => {
     assert.equal(body.model, 'gpt-image-2.5-sunburst');
+    assert.equal(body.size, '1024x1024');
     return Response.json({ data: [{ b64_json: generated }] });
   });
   await trialMenuMedia.generate({ name: 'Pão' });
@@ -124,8 +132,8 @@ test('uma falha do provedor não é repetida nem expõe a resposta interna no ca
 });
 
 test('uma geração sem imagem ou com dimensões diferentes do perfil não é aceita', async (t) => {
-  const badImage = await png(12, 13);
-  const responses = [{ url: 'https://example.test/externa' }, { b64_json: badImage }];
+  const shortImage = await png(1024, 1024);
+  const responses = [{ url: 'https://example.test/externa' }, { b64_json: shortImage }];
   mockProvider(t, () => Response.json({ data: [responses.shift()] }));
   for (let i = 0; i < 2; i++) {
     await assert.rejects(trialMenuMedia.generate({ name: 'Cuscuz' }),

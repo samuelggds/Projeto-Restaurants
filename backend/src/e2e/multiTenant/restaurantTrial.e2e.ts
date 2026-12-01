@@ -24,6 +24,8 @@ test('duas contas inéditas leem suas fotos e abrem lojas mesmo com endereços s
   await prisma.restaurant.create({ data: { name: 'Loja anterior', slug: 'loja-anterior', email: 'MesaxDois@example.test' } });
   await prisma.platformPlan.create({data: {code: 'BASICO', name: 'Entrada', description: 'Entrada', features: [], monthlyFee: 79.9, trialDays: 7}});
   const image = 'data:image/webp;base64,UklGRg==';
+  const illustration = 'data:image/webp;base64,Z2VuZXJhdGVk';
+  const generator = t.mock.method(trialMenuMedia, 'generate', async () => illustration);
   const provider = t.mock.method(trialMenuMedia, 'extract', async () => [
     { name: 'Pizza da casa', description: 'Com queijo', category: 'Pizzas', price: 35, image, confidence: 1, uncertainFields: [] },
   ]);
@@ -39,14 +41,20 @@ test('duas contas inéditas leem suas fotos e abrem lojas mesmo com endereços s
     const menuToken = issueMenuSession(email, randomUUID()).menuToken;
     const result = await preview(menuToken);
     assert.equal(result.response.status, 200, `${email} deveria poder ler a foto: ${JSON.stringify(result.data)}`);
-    const menuItems = [{name: 'Pizza da casa', description: 'Com queijo', category: 'Pizzas', price: 35, imageId: result.data.items[0].imageId}];
+    const { name, description, category, price, imageId } = result.data.items[0];
+    assert.equal(imageId, null);
+    assert.equal(result.data.items[0].image, null);
+    const generated = await post('menu-image', { menuToken, name, description });
+    assert.equal(generated.response.status, 200, JSON.stringify(generated.data));
+    assert.deepEqual(generator.mock.calls.at(-1)?.arguments, [{ name, description }]);
+    const menuItems = [{ name, description, category, price, imageId: generated.data.imageId }];
     const registered = await post('requests', { email, menuToken, menuItems, restaurantName: 'Loja nova', ownerName: 'Dona da loja',
       password: 'PizzaDaCasa!234', whatsapp: '11999990000', category: 'PIZZARIA', plan: 'BASICO', quotedMonthlyFee: 79.9, quotedTrialDays: 7 });
     assert.equal(registered.response.status, 201, JSON.stringify(registered.data));
     const approved = await apiRequest(app.baseUrl, '/super-admin/signup-requests/' + registered.data.requestId, admin, { method: 'PATCH', json: {decision: 'APPROVED'} });
     assert.equal(approved.response.status, 200, JSON.stringify(approved.data));
     const store = await prisma.restaurant.findUniqueOrThrow({where: {email}});
-    assert.equal((await prisma.product.findFirstOrThrow({where: {restaurantId: store.id}})).image, image);
+    assert.equal((await prisma.product.findFirstOrThrow({where: {restaurantId: store.id}})).image, illustration);
     // Case-folding still recognizes the same literal address after approval.
     await prisma.restaurant.update({where: {id: store.id}, data: {email: email.toUpperCase()}});
     await prisma.user.update({where: {email}, data: {email: email.toUpperCase()}});
@@ -201,7 +209,9 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
   const preview = await post('menu-preview', { menuToken, photoMode: 'menu', imageDataUrl: image });
   assert.equal(preview.response.status, 200);
   assert.equal(preview.data.items[0].price, null);
-  assert.ok(preview.data.items[0].imageId);
+  assert.equal(preview.data.items[0].image, null);
+  assert.equal(preview.data.items[0].imageId, null);
+  assert.equal(await prisma.trialSignupMenuAsset.count(), 0);
   assert.equal(extracted.mock.callCount(), 1);
   const first = await post('menu-image', input);
   assert.equal(first.response.status, 200, JSON.stringify(first.data));
@@ -210,17 +220,24 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
   assert.deepEqual(replay.data, first.data);
   assert.equal(generated.mock.callCount(), 1);
 
+  const variantInput = { ...input, menuToken: renewed, variationId: randomUUID() };
+  const variation = await post('menu-image', variantInput);
+  assert.equal(variation.response.status, 200);
+  assert.notEqual(variation.data.imageId, first.data.imageId);
+  assert.deepEqual((await post('menu-image', variantInput)).data, variation.data);
+  assert.equal(generated.mock.callCount(), 2);
+
   const ownerCounter = 'trialmenu:generate:' + menuOwnerKey(email);
   await prisma.$executeRaw`UPDATE "RuntimeRateLimit" SET "totalHits" = 99 WHERE "key" = ${ownerCounter}`;
   assert.equal((await post('menu-image', { ...input, menuToken: renewed, name: 'Prato número cem' })).response.status, 200);
   assert.equal((await post('menu-image', { ...input, menuToken: renewed, name: 'Outro prato' })).response.status, 429);
   await prisma.$executeRaw`UPDATE "RuntimeRateLimit" SET "totalHits" = 120 WHERE "key" = 'trialmenu:generate:global'`;
   assert.equal((await post('menu-image', { ...input, menuToken: otherToken, name: 'Outro prato' })).response.status, 429);
-  assert.equal(generated.mock.callCount(), 2);
-  const product = { name: 'Risoto do chef', category: 'Pratos à la carte', description: 'Com funghi', price: 38.5, imageId: first.data.imageId };
+  assert.equal(generated.mock.callCount(), 3);
+  const product = { name: 'Risoto do chef', category: 'Pratos à la carte', description: 'Com funghi', price: 38.5, imageId: variation.data.imageId };
   const payload = { email, menuToken: renewed, restaurantName: 'Cantina Teste', ownerName: 'Chef Teste', password: 'Risoto20!Caseiro',
     whatsapp: '11999999999', category: 'RESTAURANTE', plan: 'PREMIUM', quotedMonthlyFee: 149.9, quotedTrialDays: 15,
-    menuItems: [product, { ...product, name: 'Risoto da foto', imageId: preview.data.items[0].imageId }, { ...product, name: 'Sopa', imageId: null }] };
+    menuItems: [product, { ...product, name: 'Risoto da casa', imageId: first.data.imageId }, { ...product, name: 'Sopa', imageId: null }] };
   assert.equal((await post('requests', { ...payload, email: other, menuToken })).response.status, 401);
   const foreign = await post('requests', { ...payload, email: other, menuToken: otherToken });
   assert.equal(foreign.response.status, 409);
@@ -248,7 +265,7 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
   await prisma.trialSignupMenuAsset.updateMany({ where: { requestId }, data: { expiresAt: new Date(0) } });
   assert.equal(await cleanExpiredTrialMenuImages(), 0);
   const kept = await prisma.trialSignupMenuAsset.findMany({ where: { requestId } });
-  assert.deepEqual(kept.map((asset) => asset.id).sort(), [first.data.imageId, preview.data.items[0].imageId].sort());
+  assert.deepEqual(kept.map((asset) => asset.id).sort(), [first.data.imageId, variation.data.imageId].sort());
   assert.ok(kept.every((asset) => asset.image === image));
   const anotherCode = await session(email);
   const repeat = await post('requests', { ...payload, menuToken: anotherCode, plan: 'BASICO', quotedMonthlyFee: 79.9, quotedTrialDays: 7 });

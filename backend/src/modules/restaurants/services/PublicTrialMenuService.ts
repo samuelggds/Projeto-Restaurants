@@ -16,6 +16,7 @@ export const trialGenerateSchema = z.strictObject({
   menuToken: menuTokenSchema,
   name: menuProductFields.name,
   description: menuProductFields.description.default(''),
+  variationId: z.uuid().optional(),
 });
 
 export async function ensureDraftOwnerAvailable(email: string, db: Prisma.TransactionClient = prisma) {
@@ -38,13 +39,12 @@ export async function previewTrialMenu(data: z.infer<typeof trialPreviewSchema>)
   const ownerKey = await availableOwnerKey(data.menuToken);
   await prisma.$transaction((tx) => reserveTrialMenuOperation(tx, ownerKey, 'read'));
   const items = await trialMenuMedia.extract(data.imageDataUrl, data.photoMode);
-  const imageIds = await trialMenuStore.storeExtractedImages(ownerKey, items.map((item) => item.image));
-  return { items: items.map((item, index) => ({ ...item, imageId: imageIds[index] })) };
+  return { items: items.map((item) => ({ ...item, image: null, imageId: null })) };
 }
 
 export async function generateTrialMenuImage(data: z.infer<typeof trialGenerateSchema>) {
   const ownerKey = await availableOwnerKey(data.menuToken);
-  const reservation = await trialMenuStore.startGeneration(ownerKey, data.name, data.description);
+  const reservation = await trialMenuStore.startGeneration(ownerKey, data.name, data.description, data.variationId);
   if (reservation.image) return reservation;
   try {
     const image = await trialMenuMedia.generate({ name: data.name, description: data.description });

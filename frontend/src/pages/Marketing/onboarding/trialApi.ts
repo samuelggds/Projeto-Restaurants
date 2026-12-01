@@ -102,14 +102,20 @@ export async function readTrialMenuPhoto(
   signal: AbortSignal,
 ) {
   const { data } = await axios.post<{
-    items: (Omit<TrialMenuItem, 'description'> & { description: string | null })[];
+    items: (Pick<TrialMenuItem, 'name' | 'category' | 'price'> & { description: string | null })[];
   }>(
     '/restaurant-trials/menu-preview',
     { menuToken, imageDataUrl, photoMode },
     { ...publicRequest(), timeout: 180_000, signal },
   );
   if (!Array.isArray(data?.items)) throw new Error('Não foi possível ler os produtos da foto.');
-  return data.items.map((item) => ({ ...item, description: item.description || '' }));
+  // Older API versions can include crops here. Only text and price belong in the draft.
+  return data.items.map(({ name, category, description, price }) => ({
+    name,
+    category,
+    description: description || '',
+    price,
+  }));
 }
 
 export async function generateTrialProductPhoto(
@@ -117,10 +123,11 @@ export async function generateTrialProductPhoto(
   name: string,
   description: string,
   signal: AbortSignal,
+  variationId?: string,
 ) {
   const { data } = await axios.post<{ imageId: string; image: string }>(
     '/restaurant-trials/menu-image',
-    { menuToken, name, description },
+    { menuToken, name, description, ...(variationId ? { variationId } : {}) },
     { ...publicRequest(), timeout: 300_000, signal },
   );
   if (!data?.imageId || !data.image) throw new Error('Não foi possível carregar a imagem gerada.');

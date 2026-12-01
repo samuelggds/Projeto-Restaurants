@@ -20,7 +20,7 @@ O teste começa no instante em que o superadministrador aprova a abertura. A con
 
 As fotos são opcionais. O proprietário pode fotografar a frente e o verso do cardápio, acrescentar páginas ou anexar a foto de um prato. O formulário aceita JPG, PNG e WebP de até 5 MB por arquivo. A leitura começa depois da confirmação do e-mail e reúne os produtos em uma única lista para revisão.
 
-Quando uma foto da página pertence claramente a um produto, o sistema aproveita o recorte. Para os itens sem imagem, a IA usa o nome e a descrição do prato para gerar uma foto ilustrativa. O dono pode corrigir os dados e refazer a foto. Preços ilegíveis ficam em branco para preenchimento. Se uma página estiver cortada ou desfocada, é possível acrescentar outra foto. O dono também pode escolher o cardápio modelo quando preferir começar sem importar produtos.
+As imagens enviadas servem para identificar os produtos e ler seus dados. A partir do nome e da descrição de cada item identificado, o modelo de imagens configurado no GastroNexa cria uma foto ilustrativa. O dono pode corrigir os dados e usar **Refazer foto com IA** para pedir uma nova versão do prato. Se a geração falhar, pode tentar novamente ou concluir o cadastro com o produto sem foto. Preços ilegíveis ficam em branco para preenchimento. Se uma página estiver cortada ou desfocada, é possível acrescentar outra foto. O dono também pode escolher o cardápio modelo quando preferir começar sem importar produtos.
 
 Ao solicitar o teste, os produtos revisados e suas imagens ficam vinculados ao cadastro. Na aprovação, eles passam a fazer parte do catálogo da loja. A foto de perfil e os banners iniciais vêm da biblioteca da categoria escolhida.
 

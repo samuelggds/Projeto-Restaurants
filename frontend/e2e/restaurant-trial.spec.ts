@@ -102,7 +102,7 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
   expect(requests).toEqual(['challenge', 'requests', 'challenge', 'status', 'status']);
 });
 
-test('lê frente e verso, gera a foto que falta e envia o cardápio revisado ao solicitar o teste grátis', async ({
+test('lê frente e verso e envia fotos geradas pelo nome e descrição de cada produto', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -130,8 +130,8 @@ test('lê frente e verso, gera a foto que falta e envia o cardápio revisado ao 
     description: 'Manga batida.',
     category: 'Bebidas',
     price: 8,
-    imageId: 'foto-original',
-    image,
+    imageId: 'foto-gerada-suco',
+    image: '/marketing-vitrines/cardapios/acai.webp',
   };
   let frontPhoto: string | undefined;
   const requests: string[] = [];
@@ -164,15 +164,17 @@ test('lê frente e verso, gera a foto que falta e envia o cardápio revisado ao 
         return json({ items: [initial] });
       }
       expect(pageImage).not.toEqual(frontPhoto);
-      return json({ items: [drinks] });
+      // Even during a rolling deploy, a crop from the older API must never become the product photo.
+      return json({ items: [{ ...drinks, imageId: 'antigo-recorte', image }] });
     }
     if (endpoint.endsWith('/menu-image')) {
-      expect(req.postDataJSON()).toMatchObject({
+      const product = req.postDataJSON().name === drinks.name ? drinks : custom;
+      expect(req.postDataJSON()).toEqual({
         menuToken: session.menuToken,
-        name: custom.name,
-        description: custom.description,
+        name: product.name,
+        description: product.description,
       });
-      return json({ image, imageId: custom.imageId });
+      return json({ image: product.image || image, imageId: product.imageId });
     }
     if (endpoint.endsWith('/requests')) {
       const body = req.postDataJSON();
@@ -218,12 +220,14 @@ test('lê frente e verso, gera a foto que falta e envia o cardápio revisado ao 
   const first = page.getByRole('group', { name: 'Produto 1', exact: true });
   await expect(first.getByText('Foto ilustrativa gerada por IA')).toBeVisible();
   await expect(first.getByRole('textbox', { name: 'Descrição do produto' })).toHaveValue(initial.description);
-  await expect(page.getByRole('group', { name: 'Produto 2', exact: true }).getByRole('img')).toBeVisible();
+  const second = page.getByRole('group', { name: 'Produto 2', exact: true });
+  await expect(second.getByText('Foto ilustrativa gerada por IA')).toBeVisible();
+  await expect(second.getByRole('img')).toHaveAttribute('src', drinks.image);
   await first.getByRole('spinbutton', { name: 'Preço em reais' }).fill('27.50');
   await page.getByLabel('Crie sua senha').fill('Teste-Somente123!');
   await page.getByLabel(/Concordo com as condições do teste/).check();
   await page.getByRole('button', { name: 'Solicitar teste grátis' }).click();
   await expect(page.getByRole('heading', { name: 'Solicitação recebida' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Solicitar abertura do sistema' })).toHaveCount(0);
-  expect(requests).toEqual(['challenge', 'menu-session', 'menu-preview', 'menu-preview', 'menu-image', 'requests']);
+  expect(requests).toEqual(['challenge', 'menu-session', 'menu-preview', 'menu-preview', 'menu-image', 'menu-image', 'requests']);
 });
