@@ -1,3 +1,4 @@
+import { reconcileLateWhatsappPix } from './whatsappPixRefund.js';
 import { OrderRefundStatus, OrderStatus, PaymentMethod } from '@prisma/client';
 import prisma from '../../../config/prisma.js';
 import orderRepository from '../repositories/OrderRepository.js';
@@ -27,6 +28,18 @@ class ReconcileLateCancelledPaymentService {
     const order = await orderRepository.findById(orderId, normalizedRestaurantId);
     if (!order || order.status !== OrderStatus.CANCELADO || order.paid === true) {
       return false;
+    }
+
+    if (order.whatsappPixCheckout) {
+      if (normalizedMethod !== PaymentMethod.PIX) return false;
+      const reconciled = await reconcileLateWhatsappPix(order.restaurantId, order.id, normalizedReference);
+      if (!reconciled) {
+        throw new AutomaticRefundError(
+          'O pagamento tardio do WhatsApp aguarda conciliação pela conta original. Nenhuma nova devolução será repetida.',
+          'REFUND_PENDING',
+        );
+      }
+      return true;
     }
 
     const reconcileOnly = order.refundStatus === OrderRefundStatus.PROCESSING;

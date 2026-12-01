@@ -64,7 +64,7 @@ async function load(db:TenantDbClient,identity:OrderIdentity){
   const {restaurantId,orderId,keys}=identity;
   const order=await db.order.findFirst({where:{id:orderId,restaurantId,creationActor:keys.actor,creationRequestKey:keys.key,
     paymentMethod:PaymentMethod.PIX,payOnDelivery:false,whatsappPixCheckout:true},select:{
-    id:true,restaurantId:true,total:true,itemsSubtotal:true,couponDiscount:true,deliveryFeeAmount:true,
+    id:true,restaurantId:true,total:true,itemsSubtotal:true,couponDiscount:true,deliveryFeeAmount:true,refundStatus:true,
     type:true,status:true,paid:true,pixPaymentId:true,pixExpiresAt:true,address:true,number:true,district:true,city:true,state:true,
   }});
   if(!order)return null;
@@ -145,6 +145,8 @@ export async function consultWhatsappPix(identity:OrderIdentity,gateway:Gateway=
     const current=await withTenantDbContext(identity.restaurantId,db=>load(db,identity));
     if(!current)return WHATSAPP_PIX_UNAVAILABLE;
     const {order,attempt}=current;
+    if(order.refundStatus==='SUCCEEDED')return '✅ Estorno confirmado pelo sistema. Não pague a cobrança original.';
+    if(order.refundStatus==='PROCESSING')return 'Sua devolução está em conferência. Não faça outro pagamento até receber a confirmação.';
     if(order.status===OrderStatus.CANCELADO)return 'Pedido cancelado. Não pague a cobrança. Solicite um atendente se já pagou.';
     if(order.paid)return 'Pagamento confirmado pelo sistema. Total: '+money(order.total)+'.';
     const expectedMercadoPagoConnection=attempt.whatsappPixAccountFingerprint;

@@ -85,7 +85,7 @@ class RefundOrderByAdminService {
         const reference = String(
           order.paymentMethod === 'PIX' ? order.pixPaymentId : order.cardCheckoutSessionId,
         );
-        if (!reference.startsWith('late_refund_pending:')) {
+        if (!order.whatsappPixCheckout && !reference.startsWith('late_refund_pending:')) {
           throw new OrderCancellationError(
             'O estorno aguarda conciliação financeira. Nenhuma devolução foi solicitada.',
           );
@@ -94,7 +94,7 @@ class RefundOrderByAdminService {
           orderId: order.id,
           restaurantId: order.restaurantId,
           paymentMethod: String(order.paymentMethod),
-          paymentReference: reference.slice('late_refund_pending:'.length),
+          paymentReference: order.whatsappPixCheckout ? reference : reference.slice('late_refund_pending:'.length),
         });
         reconciledOrder = (await orderRepository.findById(order.id, order.restaurantId)) || order;
       }

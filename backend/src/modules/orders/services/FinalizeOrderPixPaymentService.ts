@@ -113,7 +113,6 @@ class FinalizeOrderPixPaymentService {
     }
 
     if (String(order.status) === 'CANCELADO' && order.paid !== true) {
-      if(order.whatsappPixCheckout)throw new Error('Pix tardio do WhatsApp requer conciliação financeira pela conta original.');
       await reconcileLateCancelledPaymentService.execute({
         orderId: order.id,
         restaurantId: order.restaurantId,
@@ -198,7 +197,6 @@ class FinalizeOrderPixPaymentService {
     } catch (error) {
       const latest = await orderRepository.findById(order.id, order.restaurantId);
       if (latest?.status === 'CANCELADO' && latest.paid !== true) {
-        if(latest.whatsappPixCheckout)throw error;
         await reconcileLateCancelledPaymentService.execute({
           orderId: latest.id,
           restaurantId: latest.restaurantId,

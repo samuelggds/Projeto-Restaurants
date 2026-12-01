@@ -1,3 +1,4 @@
+import { whatsappPixRefundEnabled } from './whatsappPixRefund.js';
 import {
   OrderRefundStatus,
   OrderStatus,
@@ -395,6 +396,10 @@ class CancelOrderWorkflowService {
   }
 
   private async refundAndCancel(order: CancellationOrder): Promise<CancelOrderWorkflowResult> {
+    if (order.whatsappPixCheckout && order.refundStatus !== OrderRefundStatus.PROCESSING &&
+        order.refundStatus !== OrderRefundStatus.SUCCEEDED && !whatsappPixRefundEnabled()) {
+      throw new OrderCancellationError('O estorno do Pix do WhatsApp ainda não está liberado. Nenhuma devolução foi solicitada.');
+    }
     if (order.refundStatus === OrderRefundStatus.SUCCEEDED) {
       return this.finalizeSucceededRefund(order);
     }
@@ -457,7 +462,7 @@ class CancelOrderWorkflowService {
           : new AutomaticRefundError(
               'O provedor de pagamento não confirmou o estorno. O pedido não foi cancelado e pode ser tentado novamente.',
             );
-      if (!reconcileOnly && safeError.code !== 'REFUND_PENDING') {
+      if (!order.whatsappPixCheckout && !reconcileOnly && safeError.code !== 'REFUND_PENDING') {
         await this.markRefundFailed(order, idempotencyKey, safeError);
       }
       throw safeError;

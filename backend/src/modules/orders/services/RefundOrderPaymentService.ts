@@ -1,3 +1,4 @@
+import { refundClaimedWhatsappPix } from './whatsappPixRefund.js';
 import { PaymentMethod } from '@prisma/client';
 import { getMercadoPagoPaymentRefundApi } from '../../payments/providers/mercadoPagoClient.js';
 import restaurantSettingsRepository from '../../restaurantSettings/repositories/RestaurantSettingsRepository.js';
@@ -13,6 +14,7 @@ export type RefundableOrder = {
   paymentMethod?: PaymentMethod | string | null;
   paid?: boolean | null;
   pixPaymentId?: string | null;
+  whatsappPixCheckout?: boolean;
   cardCheckoutSessionId?: string | null;
 };
 
@@ -487,6 +489,22 @@ class RefundOrderPaymentService {
     order: RefundableOrder,
     options: RefundOrderPaymentOptions = {},
   ): Promise<RefundProviderReceipt> {
+    if (order.whatsappPixCheckout === true) {
+      if (order.paid !== true || order.paymentMethod !== PaymentMethod.PIX) {
+        throw new AutomaticRefundError('O pedido não possui Pix confirmado para estorno.', 'NOT_SUPPORTED');
+      }
+      const externalId = await refundClaimedWhatsappPix(
+        Number(order.restaurantId), Number(order.id), options,
+      );
+      if (!externalId) {
+        throw new AutomaticRefundError(
+          'O estorno Pix aguarda conciliação pela conta original. Não repita a devolução; consulte o estorno.',
+          'REFUND_PENDING',
+        );
+      }
+      return { provider: 'MERCADO_PAGO', externalId };
+    }
+
     const paymentMethod = String(order.paymentMethod || '').toUpperCase();
     const reference =
       paymentMethod === PaymentMethod.PIX ? order.pixPaymentId : order.cardCheckoutSessionId;
