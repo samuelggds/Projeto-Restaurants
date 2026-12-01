@@ -3,6 +3,7 @@ import path from 'node:path';
 
 test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a aprovação', async ({
   page,
+  browser,
 }) => {
   const email = 'proprietaria@example.test';
   let status: 'PENDING' | 'APPROVED' = 'PENDING';
@@ -99,7 +100,36 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
   );
   await expect(page.getByRole('button', { name: 'Pagar mensalidade' })).toHaveCount(0);
   await expect(page.getByText('21 de dezembro de 2026')).toBeVisible();
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }));
+  await page.getByRole('button', { name: 'Copiar link permanente' }).click();
+  const permanentUrl = await page.getByLabel('Copie o link permanente do seu painel').inputValue();
+  expect(permanentUrl).toBe(new URL('/padaria/admin/chave-privada', page.url()).href);
   expect(requests).toEqual(['challenge', 'requests', 'challenge', 'status', 'status']);
+
+  const otherDevice = await browser.newContext();
+  try {
+    await otherDevice.route('**/*', async (route) => {
+      const req = route.request();
+      if (!['xhr', 'fetch'].includes(req.resourceType())) return route.continue();
+      const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
+      if (endpoint === '/admin-portal/padaria/exchange') {
+        expect(req.postDataJSON()).toEqual({ key: 'chave-privada', grantVersion: 2 });
+        return route.fulfill({ json: { grant: 'acesso-do-aparelho', expiresInSeconds: null } });
+      }
+      if (endpoint === '/admin-portal/padaria/verify') {
+        expect(req.postDataJSON()).toEqual({ grant: 'acesso-do-aparelho' });
+        return route.fulfill({ json: { valid: true, slug: 'padaria', restaurantId: 9, expiresAt: null } });
+      }
+      if (endpoint === '/admin-portal/padaria/branding') return route.fulfill({ json: { restaurant: { name: 'Padaria Nova' } } });
+      return route.fulfill({ status: endpoint === '/auth/refresh' ? 401 : 404, json: {} });
+    });
+    const login = await otherDevice.newPage();
+    await login.goto(permanentUrl);
+    await expect(login).toHaveURL(new URL('/padaria/admin', permanentUrl).href);
+    await expect(login.getByLabel('Senha', { exact: true })).toBeVisible();
+  } finally {
+    await otherDevice.close();
+  }
 });
 
 test('lê frente e verso e envia fotos geradas pelo nome e descrição de cada produto', async ({

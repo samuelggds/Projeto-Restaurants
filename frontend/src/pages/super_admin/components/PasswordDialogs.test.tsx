@@ -1,8 +1,11 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RestaurantTenant, SuperAdminActions } from '../types';
 import { CreateAdministratorDialog } from './ActionDialogs';
 import { CreateRestaurantDialog } from './CreateRestaurantDialog';
+import { RestaurantDetailsSecure } from './RestaurantDetailsSecure';
 
 const restaurant: RestaurantTenant = {
   id: 1,
@@ -37,7 +40,7 @@ const actions: SuperAdminActions = {
     restaurantId: 1,
     slug: 'restaurante-teste',
     key: 'test-admin-portal-key',
-    expiresAt: '2026-12-01T00:00:00.000Z',
+    expiresAt: null,
     rotationId: 1,
   })),
   revokeAdminPortalKey: vi.fn(async () => undefined),
@@ -76,5 +79,55 @@ describe('senhas temporárias do SUPER_ADMIN', () => {
 
     expectInitialPrivilegedPasswordState(markup, 'administrator-password-requirements');
     expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Criar administrador<\/button>/);
+  });
+});
+
+describe('link administrativo privado no super admin', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const copy = vi.fn(async () => {});
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('navigator', { clipboard: { writeText: copy } });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => root.render(<RestaurantDetailsSecure
+      restaurant={restaurant} plans={[]} actions={actions} onClose={vi.fn()} notify={vi.fn()}
+    />));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  function button(label: string) {
+    const found = [...container.querySelectorAll('button')].find((element) => element.textContent === label);
+    if (!found) throw new Error(`Botão ausente: ${label}`);
+    return found;
+  }
+
+  it('mantém o link vigente ao abrir e cancelar a confirmação', async () => {
+    await act(async () => button('Gerar novo link').click());
+    expect(container.textContent).toContain('ele deixará de funcionar imediatamente em todos os aparelhos');
+    await act(async () => button('Cancelar').click());
+    expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(actions.rotateAdminPortalKey).not.toHaveBeenCalled();
+    expect(copy).not.toHaveBeenCalled();
+  });
+
+  it('substitui uma única vez e permite copiar novamente o mesmo endereço', async () => {
+    await act(async () => button('Gerar novo link').click());
+    const confirm = button('Confirmar novo link');
+    await act(async () => { confirm.click(); confirm.click(); });
+    const url = `${window.location.origin}/${restaurant.slug}/admin/test-admin-portal-key`;
+    expect(copy).toHaveBeenCalledWith(url);
+    await act(async () => button('Copiar link').click());
+    expect(copy.mock.calls).toEqual([[url], [url]]);
+    expect(actions.rotateAdminPortalKey).toHaveBeenCalledExactlyOnceWith(restaurant.id);
   });
 });

@@ -310,6 +310,72 @@ describe('solicitação de teste grátis do restaurante', () => {
     );
   });
 
+  describe('link permanente no acompanhamento', () => {
+    const path = '/brasa/admin/' + 'a'.repeat(43);
+    const writeText = vi.fn<(text: string) => Promise<void>>();
+    let originalClipboard: PropertyDescriptor | undefined;
+
+    beforeEach(() => {
+      window.history.replaceState(null, '', '/ativar/restaurante?acompanhar=1');
+      originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+      writeText.mockReset();
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    });
+    afterEach(() => {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    });
+
+    async function track(status: string) {
+      await render();
+      expect(container.textContent).not.toContain('Copiar link permanente');
+      fill('email', 'dono@example.test');
+      await act(async () => submit());
+      fill('code', '123456');
+      post.mockResolvedValueOnce({ data: { status, adminPath: path } });
+      await act(async () => submit());
+    }
+
+    it('copia o mesmo endereço privado em tentativas sucessivas, sem gerar uma nova chave', async () => {
+      await track('PENDING');
+      expect(container.textContent).not.toContain('Copiar link permanente');
+      expect(container.querySelector('a[href*="/admin/"]')).toBeNull();
+      post.mockResolvedValueOnce({ data: { status: 'APPROVED', adminPath: path } });
+      await act(async () => button('Atualizar situação').click());
+      const requestsBeforeCopy = post.mock.calls.length;
+      const copy = button('Copiar link permanente');
+      let finish!: () => void;
+      writeText.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      await act(async () => copy.click());
+      expect(copy.disabled).toBe(true);
+      await act(async () => finish());
+      expect(container.querySelector('[role="status"]')?.textContent).toBe(
+        'Link permanente copiado.',
+      );
+      writeText.mockResolvedValueOnce(undefined);
+      await act(async () => copy.click());
+      const url = window.location.origin + path;
+      expect(writeText.mock.calls).toEqual([[url], [url]]);
+      expect(post.mock.calls).toHaveLength(requestsBeforeCopy);
+      expect(window.location.href).not.toContain('/admin/');
+    });
+
+    it('seleciona o endereço completo para cópia manual quando o navegador bloqueia a área de transferência', async () => {
+      await track('APPROVED');
+      writeText.mockRejectedValueOnce(new Error('clipboard bloqueado'));
+      await act(async () => button('Copiar link permanente').click());
+      const input = container.querySelector<HTMLInputElement>('input[readonly]')!;
+      expect(input.value).toBe(window.location.origin + path);
+      expect(document.activeElement).toBe(input);
+      expect(input.selectionStart).toBe(0);
+      expect(input.selectionEnd).toBe(input.value.length);
+    });
+  });
+
   it('converte o cadastro antigo sem pagamento em pedido de teste pelo e-mail verificado', async () => {
     await render();
     await startChallenge();
