@@ -1,3 +1,4 @@
+import { advancedAudioEnabled } from '../domain/restaurantWhatsappAiAdvancedAudioPolicy.js';
 import { naturalCartEnabled, type NaturalCartBatch } from '../domain/restaurantWhatsappAiNaturalCartPolicy.js';
 import OpenAI from 'openai';
 import { classifyRestaurantWhatsappText, MAX_MODEL_COMPLETION_TOKENS, RESTAURANT_WHATSAPP_AI_MODEL } from '../domain/restaurantWhatsappAiPolicy.js';
@@ -133,6 +134,11 @@ export async function interpretRestaurantWhatsappAiText(
       audioHold = null;
       if (!await claim.canUseAudio()) return finish('AWAITING_DETAILS',AUDIO_RETRY_REPLY);
       text = transcription.text;
+      if(advancedAudioEnabled()){
+        const response=await claim.respondAdvancedAudio(text);
+        if(!response)return finish('AWAITING_DETAILS',AUDIO_RETRY_REPLY);
+        return finish(response.phase,response.body);
+      }
     }
     if(friendly){
       const reply=await claim.respondFriendly(text);

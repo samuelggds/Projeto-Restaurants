@@ -133,6 +133,7 @@ for (const name of ['backend', 'worker']) {
   const env = configured.services[name].environment;
   assert.equal(env.RESTAURANT_WHATSAPP_AI_ENABLED, 'false');
   assert.equal(env.RESTAURANT_WHATSAPP_AI_AUDIO_ENABLED, 'false');
+  assert.equal(env.RESTAURANT_WHATSAPP_AI_ADVANCED_AUDIO_ENABLED, 'false');
   assert.equal(env.RESTAURANT_WHATSAPP_AI_CHECKOUT_ENABLED, 'false');
   assert.equal(env.RESTAURANT_WHATSAPP_AI_DELIVERY_ENABLED, 'false');
   assert.equal(env.RESTAURANT_WHATSAPP_AI_PIX_ENABLED, 'false');
