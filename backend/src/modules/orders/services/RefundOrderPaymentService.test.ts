@@ -295,3 +295,13 @@ for (const scenario of ['PENDING', 'CANCELLED', 'PARTIAL', 'WRONG_REFERENCE', 'T
     assert.equal(posts, 0);
   });
 }
+
+test('WhatsApp Pix without a persisted refund claim never falls back to generic Mercado Pago', async () => {
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new Error('unexpected gateway call'); };
+  await assert.rejects(() => refundOrderPaymentService.execute({
+    id: 91, restaurantId: 7, paid: true, paymentMethod: 'PIX',
+    pixPaymentId: '123', whatsappPixCheckout: true,
+  }), { code: 'REFUND_PENDING' });
+  assert.equal(calls, 0);
+});
