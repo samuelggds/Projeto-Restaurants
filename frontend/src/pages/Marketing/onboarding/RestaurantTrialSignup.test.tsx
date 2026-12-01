@@ -349,6 +349,7 @@ describe('solicitação de teste grátis do restaurante', () => {
     expect(field('restaurantName')).toBeTruthy();
     await act(async () => selectPhoto('text/html'));
     expect(container.textContent).toContain('Escolha arquivos JPG');
+    await act(async () => fill('photoMode', 'product'));
     await act(async () => selectPhoto());
     expect(container.textContent).toContain('pagina.jpg');
     expect(post).not.toHaveBeenCalled();
@@ -365,8 +366,8 @@ describe('solicitação de teste grátis do restaurante', () => {
                 category: 'Almoço',
                 description: null,
                 price: null,
-                imageId: null,
-                image: null,
+                imageId: 'upload-antigo',
+                image: '/prato-enviado.webp',
               },
             ],
           },
@@ -383,6 +384,19 @@ describe('solicitação de teste grátis do restaurante', () => {
       '/restaurant-trials/menu-image',
     ]);
     expect(field('itemPrice-0').value).toBe('');
+    expect(post).toHaveBeenCalledWith(
+      '/restaurant-trials/menu-preview',
+      expect.objectContaining({ photoMode: 'product' }),
+      expect.anything(),
+    );
+    expect(container.querySelector('.gx-signup-menu__product img')?.getAttribute('src')).not.toBe(
+      '/prato-enviado.webp',
+    );
+    expect(post.mock.calls.at(-1)?.[1]).toEqual({
+      menuToken: 'sessao-do-cardapio',
+      name: 'Prato da casa',
+      description: '',
+    });
     await act(async () => {
       fill('itemDescription-0', 'Tilápia grelhada com legumes');
       fill('itemPrice-0', '38.90');
@@ -395,10 +409,17 @@ describe('solicitação de teste grátis do restaurante', () => {
         menuToken: 'sessao-do-cardapio',
         name: 'Tilápia da casa',
         description: 'Tilápia grelhada com legumes',
+        variationId: expect.stringMatching(
+          /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i,
+        ),
       },
       expect.objectContaining({ withCredentials: false }),
     );
     expect(container.textContent).toContain('Foto ilustrativa gerada por IA');
+    const previousVariation = post.mock.calls.at(-1)?.[1] as { variationId: string };
+    await act(async () => button('Refazer foto com IA').click());
+    const nextVariation = post.mock.calls.at(-1)?.[1] as { variationId: string };
+    expect(nextVariation.variationId).not.toBe(previousVariation.variationId);
     await act(async () => activateReviewed());
     const activation = post.mock.calls.find(([url]) => url.endsWith('/requests'))?.[1];
     expect(activation).toMatchObject({
@@ -437,8 +458,14 @@ describe('solicitação de teste grátis do restaurante', () => {
         });
       return { data: verified };
     });
-    await verifyMenu();
-    await act(async () => button('Gerar foto com IA').click());
+    await startChallenge();
+    fill('code', '123456');
+    await act(async () => submit());
+    expect(post).toHaveBeenCalledWith(
+      '/restaurant-trials/menu-image',
+      { menuToken: 'sessao-do-cardapio', name: 'Espresso', description: '' },
+      expect.anything(),
+    );
     expect(button('Solicitar teste grátis').disabled).toBe(true);
     await act(async () => button('Interromper geração').click());
     await act(async () => activateReviewed());
@@ -572,7 +599,7 @@ describe('solicitação de teste grátis do restaurante', () => {
     expect(post.mock.calls.filter(([path]) => path.endsWith('/menu-preview'))).toHaveLength(2);
   });
 
-  it('a geração em lote preserva a foto original e os resultados recebidos se o limite for atingido', async () => {
+  it('a geração em lote ignora recortes mesmo quando a cota impede criar mais fotos', async () => {
     await render();
     await act(async () => selectPhoto());
     const photo = 'data:image/webp;base64,aW1n';
@@ -594,7 +621,7 @@ describe('solicitação de teste grátis do restaurante', () => {
           },
         };
       if (path.endsWith('/menu-image')) {
-        if ((data as { name: string }).name === 'Parmegiana')
+        if ((data as { name: string }).name === 'Pizza')
           return { data: { imageId: 'foto-prato', image: photo } };
         throw {
           isAxiosError: true,
@@ -610,11 +637,7 @@ describe('solicitação de teste grátis do restaurante', () => {
     const activation = post.mock.calls.find(([path]) => path.endsWith('/requests'))?.[1] as {
       menuItems: { imageId: string | null }[];
     };
-    expect(activation.menuItems.map((item) => item.imageId)).toEqual([
-      'foto-real',
-      'foto-prato',
-      null,
-    ]);
+    expect(activation.menuItems.map((item) => item.imageId)).toEqual(['foto-prato', null, null]);
   });
 
   it('lê frente e verso antes de gerar fotos, ignora página repetida e conserva tamanhos e receitas diferentes', async () => {
@@ -648,6 +671,7 @@ describe('solicitação de teste grátis do restaurante', () => {
           items: [original, { ...grande, description: 'Queijo e alho, grande', price: null }],
         },
       })
+      .mockResolvedValueOnce({ data: { image: '/media.webp', imageId: 'foto-media' } })
       .mockResolvedValueOnce({ data: { image: '/grande.webp', imageId: 'foto-grande' } })
       .mockResolvedValueOnce({ data: { image: '/alho.webp', imageId: 'foto-alho' } });
     fill('code', '123456');
@@ -660,10 +684,16 @@ describe('solicitação de teste grátis do restaurante', () => {
       'menu-preview',
       'menu-image',
       'menu-image',
+      'menu-image',
     ]);
     expect(container.textContent).toContain('Foto repetida, já lida');
     expect(container.querySelectorAll('[name^=itemName-]')).toHaveLength(3);
-    expect(container.querySelectorAll('figcaption')[0]?.textContent).toBe('Foto original');
+    expect(container.querySelectorAll('figcaption')[0]?.textContent).toBe(
+      'Foto ilustrativa gerada por IA',
+    );
+    expect(container.querySelector('.gx-signup-menu__product img')?.getAttribute('src')).toBe(
+      '/media.webp',
+    );
     expect(field('itemPrice-2').value).toBe('');
     await act(async () => activateReviewed());
     expect(post.mock.calls.some(([url]) => url.endsWith('/requests'))).toBe(false);
@@ -672,7 +702,7 @@ describe('solicitação de teste grátis do restaurante', () => {
     const registration = post.mock.calls.at(-1)?.[1];
     expect(registration).toMatchObject({
       menuItems: [
-        { price: 36, imageId: 'foto-original' },
+        { price: 36, imageId: 'foto-media' },
         { price: 49, imageId: 'foto-grande' },
         { price: 56, imageId: 'foto-alho' },
       ],
@@ -707,12 +737,19 @@ describe('solicitação de teste grátis do restaurante', () => {
     expect(choices[100].disabled).toBe(true);
     await act(async () => choices[0].click());
     await act(async () => choices[100].click());
-    post.mockResolvedValueOnce({ data: { image: '/ultimo.webp', imageId: 'ultimo' } });
+    post.mockImplementation(async (path, data) =>
+      path.endsWith('/menu-image')
+        ? { data: { image: '/gerado.webp', imageId: 'gerado-' + (data as { name: string }).name } }
+        : { data: verified },
+    );
     await act(async () => button('Confirmar seleção').click());
     expect(container.querySelectorAll('[name^=itemName-]')).toHaveLength(100);
     expect(field('itemName-0').value).toBe('Prato 2');
     expect(field('itemName-99').value).toBe('Prato 101');
-    expect(post.mock.calls.filter(([url]) => url.endsWith('/menu-image'))).toHaveLength(1);
+    const generatedNames = post.mock.calls
+      .filter(([url]) => url.endsWith('/menu-image'))
+      .map(([, data]) => (data as { name: string }).name);
+    expect(generatedNames).toEqual(items.slice(1).map((item) => item.name));
     expect(post).toHaveBeenLastCalledWith(
       '/restaurant-trials/menu-image',
       expect.objectContaining({ name: 'Prato 101' }),
@@ -737,7 +774,8 @@ describe('solicitação de teste grátis do restaurante', () => {
     post
       .mockResolvedValueOnce(session())
       .mockRejectedValueOnce(new Error('Página desfocada'))
-      .mockResolvedValueOnce({ data: { items: [item] } });
+      .mockResolvedValueOnce({ data: { items: [item] } })
+      .mockResolvedValueOnce({ data: { image: '/cafe-gerado.webp', imageId: 'cafe-gerado' } });
     fill('code', '123456');
     await act(async () => submit());
     await waitForMenuIdle();
@@ -745,12 +783,17 @@ describe('solicitação de teste grátis do restaurante', () => {
     expect(field('itemName-0').value).toBe('Café');
     await act(async () => activateReviewed());
     expect(post.mock.calls.some(([url]) => url.endsWith('/requests'))).toBe(false);
-    post.mockResolvedValueOnce({ data: { items: [{ ...item, name: 'Mocha' }] } });
+    post
+      .mockResolvedValueOnce({ data: { items: [item, { ...item, name: 'Mocha' }] } })
+      .mockResolvedValueOnce({ data: { image: '/mocha-gerado.webp', imageId: 'mocha-gerado' } });
     await act(async () => button('Tentar novamente').click());
     await waitForMenuIdle();
     expect(container.textContent).not.toContain('Página desfocada');
     expect(field('itemName-0').value).toBe('Café');
     expect(field('itemName-1').value).toBe('Mocha');
+    expect(container.querySelector('.gx-signup-menu__product img')?.getAttribute('src')).toBe(
+      '/cafe-gerado.webp',
+    );
     await act(async () => submit());
     expect(container.textContent).toContain('Solicitação recebida');
     expect(post.mock.calls.map(([url]) => url.split('/').at(-1))).toEqual([
@@ -758,7 +801,9 @@ describe('solicitação de teste grátis do restaurante', () => {
       'menu-session',
       'menu-preview',
       'menu-preview',
+      'menu-image',
       'menu-preview',
+      'menu-image',
       'requests',
     ]);
   });
@@ -785,12 +830,14 @@ describe('solicitação de teste grátis do restaurante', () => {
                   category: 'Lanches',
                   description: 'Com alface e tomate',
                   price: 23,
-                  image: 'data:image/webp;base64,aW1n',
-                  imageId: 'foto-do-proprietario',
+                  image: null,
+                  imageId: null,
                 },
               ],
             },
           };
+        if (path.endsWith('/menu-image'))
+          return { data: { image: '/gerada.webp', imageId: 'foto-do-proprietario' } };
         if (firstAttempt) {
           firstAttempt = false;
           throw {

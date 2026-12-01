@@ -384,6 +384,7 @@ model Restaurant {
   id                            Int                            @id @default(autoincrement())
   name                          String
   slug                          String                         @unique
+  legacySlugs                   RestaurantLegacySlug[]
   email                         String                         @unique
   phone                         String?
   whatsapp                      String?
@@ -476,6 +477,14 @@ model Restaurant {
   nfcCashlessPayments           NfcCashlessPayment[]
 }
 
+
+model RestaurantLegacySlug {
+  slug         String     @id
+  restaurantId Int
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([restaurantId])
+}
 
 model RestaurantExternalDeliveryOnboarding {
   id                String     @id @default(uuid()) @db.Uuid

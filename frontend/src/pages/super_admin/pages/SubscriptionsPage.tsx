@@ -89,7 +89,7 @@ export function SubscriptionsPage({
       <Metrics
         items={[
           { label: 'Ativas', value: data.metrics.restaurantsActive, icon: <CheckCircle2 /> },
-          { label: 'Em avaliação', value: data.metrics.restaurantsTrial, icon: <Clock3 /> },
+          { label: 'Em teste', value: data.metrics.restaurantsTrial, icon: <Clock3 /> },
           { label: 'Renovam neste mês', value: renewThisMonth, icon: <CalendarClock /> },
           { label: 'Em atraso', value: data.metrics.restaurantsOverdue, icon: <AlertTriangle /> },
         ]}

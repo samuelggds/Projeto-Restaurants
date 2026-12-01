@@ -6,6 +6,7 @@ import adminPortalAccess from '../../adminPortal/services/AdminPortalAccessServi
 import { addBillingMonth, invoicePeriodFromDueDate } from '../../billing/utils/billingCycle.js';
 import { addBusinessDays } from '../../billing/utils/dateUtils.js';
 import { initializeRestaurantStorefront } from '../../restaurants/services/initializeRestaurantStorefront.js';
+import { createRestaurantWithPublicSlug } from '../../restaurants/services/createRestaurantWithPublicSlug.js';
 import { signupEmailInUse } from '../../restaurants/services/signupEmailInUse.js';
 import { initialStorefronts } from '../../restaurants/services/initialStorefronts.js';
 import { queueOwnerWhatsapp } from '../../restaurants/services/ownerWhatsappNotifications.js';
@@ -34,13 +35,10 @@ async function openRestaurant(tx: Prisma.TransactionClient, request: RestaurantS
   const category = restaurantCategorySchema.parse(request.category);
   const branding = initialStorefronts[category];
   if (await signupEmailInUse(tx, request.email)) throw conflict('Este e-mail já está associado a uma conta.');
-  const stem = request.restaurantName.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-    .replace(/[^a-z0-9]+/gu, '-').slice(0, 42).replace(/^-+|-+$/gu, '') || 'restaurante';
-  const restaurant = await tx.restaurant.create({ data: {
-    name: request.restaurantName, slug: stem + '-' + request.id.replaceAll('-', '').slice(0, 16),
+  const restaurant = await createRestaurantWithPublicSlug(tx, {
+    name: request.restaurantName, category,
     email: request.email, whatsapp: request.whatsapp, logo: branding.logo, coverImage: branding.coverImage,
-  } });
-  await tx.$executeRaw`UPDATE "Restaurant" SET "category" = ${category} WHERE id = ${restaurant.id}`;
+  });
   await tx.user.create({ data: {
     name: request.ownerName, email: request.email, password: request.passwordHash, role: 'ADMIN', active: true,
     mustChangePassword: false, emailVerifiedAt: openedAt, emailVerificationRequired: true, restaurantId: restaurant.id,

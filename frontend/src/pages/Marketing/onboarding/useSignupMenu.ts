@@ -20,11 +20,11 @@ type MenuFile = {
   error?: string;
   fingerprint?: string;
 };
-type Product = TrialMenuItem & { id: string; generated: boolean; imageError?: string };
+type Product = TrialMenuItem & { id: string; prepareOnVerification?: boolean; imageError?: string };
 const makeId = () => crypto.randomUUID();
 export const MAX_SIGNUP_PRODUCTS = 100;
 
-function productKey(item: TrialMenuItem) {
+function productKey(item: Pick<TrialMenuItem, 'name' | 'category' | 'description' | 'price'>) {
   const normalize = (s: string) =>
     s.normalize('NFKC').trim().toLocaleLowerCase('pt-BR').replace(/\s+/g, ' ');
   return JSON.stringify([
@@ -85,7 +85,7 @@ export function useSignupMenu() {
         price: null,
         imageId: null,
         image: null,
-        generated: false,
+        prepareOnVerification: !session,
       },
     ]);
   }
@@ -141,12 +141,16 @@ export function useSignupMenu() {
     const pending = files.filter(
       (file) => !file.processed && (!onlyFileId || file.id === onlyFileId),
     );
-    if (!pending.length) return;
+    const typed = items.filter((item) => item.prepareOnVerification && item.name.trim());
+    if (!pending.length && !typed.length) return;
     void run('reading', async (signal) => {
       const seen = new Set(files.filter((file) => file.processed).map((file) => file.fingerprint));
-      const draft = [...items];
-      const byKey = new Map(draft.map((item, index) => [productKey(item), index]));
-      const imported = new Set<string>();
+      const draft = items.map((item) =>
+        item.prepareOnVerification ? { ...item, prepareOnVerification: false } : item,
+      );
+      if (typed.length) setItems([...draft]);
+      const byKey = new Set(draft.map(productKey));
+      const toPhotograph = new Set(typed.map((item) => item.id));
       for (const [index, { id, file, mode }] of pending.entries()) {
         setNotice(`Lendo ${file.name} (${index + 1} de ${pending.length})…`);
         updateFile(id, { error: undefined });
@@ -169,25 +173,11 @@ export function useSignupMenu() {
           seen.add(fingerprint);
           for (const product of found) {
             const key = productKey(product);
-            const index = byKey.get(key);
-            if (index === undefined) {
-              const item = { ...product, id: makeId(), generated: false };
-              byKey.set(key, draft.length);
-              draft.push(item);
-              imported.add(item.id);
-            } else if (
-              (!draft[index].image || draft[index].generated) &&
-              product.image &&
-              product.imageId
-            ) {
-              draft[index] = {
-                ...draft[index],
-                image: product.image,
-                imageId: product.imageId,
-                generated: false,
-                imageError: undefined,
-              };
-            }
+            if (byKey.has(key)) continue;
+            const item = { ...product, id: makeId(), image: null, imageId: null };
+            byKey.add(key);
+            draft.push(item);
+            toPhotograph.add(item.id);
           }
           setItems([...draft]);
           const count = found.length;
@@ -211,7 +201,7 @@ export function useSignupMenu() {
         }
       }
       const missing = draft.filter(
-        (item) => imported.has(item.id) && !item.image && item.name.trim(),
+        (item) => toPhotograph.has(item.id) && !item.image && item.name.trim(),
       );
       if (draft.length > MAX_SIGNUP_PRODUCTS || selection) {
         setSelection(
@@ -239,6 +229,7 @@ export function useSignupMenu() {
           item.name.trim(),
           item.description.trim(),
           signal,
+          item.image ? makeId() : undefined,
         );
       } catch (cause) {
         if (signal.aborted) return;
@@ -261,7 +252,6 @@ export function useSignupMenu() {
                 ...row,
                 imageId: photo.imageId,
                 image: photo.image,
-                generated: true,
                 imageError: undefined,
               }
             : row,
@@ -305,7 +295,6 @@ export function useSignupMenu() {
           image: null,
           imageId: null,
           imageError: undefined,
-          generated: false,
         })),
       );
       setFiles((current) => current.filter((file) => !file.processed));

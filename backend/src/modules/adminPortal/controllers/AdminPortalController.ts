@@ -13,6 +13,7 @@ export class AdminPortalController {
       const result = await adminPortalAccessService.exchange(
         firstParameter(req.params.slug),
         req.body?.key,
+        req.body?.grantVersion === 2,
       );
       res.setHeader('Cache-Control', 'no-store');
       return res.status(200).json(result);

@@ -49,17 +49,11 @@ export async function reserveTrialMenuOperation(tx: Prisma.TransactionClient, ow
 }
 
 export const trialMenuStore = {
-  async storeExtractedImages(ownerKey: string, images: (string | null)[]) {
-    const records = images.map((image) => image ? { id: randomUUID(), image } : null);
-    const present = records.filter((record) => record !== null);
-    if (present.length) await prisma.$executeRaw(Prisma.sql`
-      INSERT INTO "TrialSignupMenuAsset" ("id", "ownerKey", "image", "expiresAt")
-      VALUES ${Prisma.join(present.map(({ id, image }) => Prisma.sql`(${id}::uuid, ${ownerKey}, ${image}, now() + interval '2 hours')`))}`);
-    return records.map((record) => record?.id ?? null);
-  },
-
-  async startGeneration(ownerKey: string, name: string, description: string) {
-    const fingerprint = createHash('sha256').update(JSON.stringify([name, description])).digest('hex');
+  async startGeneration(ownerKey: string, name: string, description: string, variationId?: string) {
+    // A deliberate new take has its own key. Retries of that take reuse the result.
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify(['studio-v1', name, description, variationId ?? null]))
+      .digest('hex');
     return prisma.$transaction(async (tx) => {
       const imageId = randomUUID();
       // Reclaim expired entries even if the cleanup worker hasn't run yet.

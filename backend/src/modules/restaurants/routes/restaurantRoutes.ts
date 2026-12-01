@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { resolveLegacyRestaurantSlug } from '../services/resolveLegacyRestaurantSlug.js';
 import { authMiddleware } from '../../../middlewares/authMiddleware.js';
 import { superAdminMiddleware } from '../../../middlewares/superAdminMiddleware.js';
 import CreateRestaurantController from '../controllers/CreateRestaurantController.js';
@@ -7,6 +8,11 @@ import GetRestaurantsMetricsController from '../controllers/GetRestaurantsMetric
 import GetRestaurantAvailabilityController from '../controllers/GetRestaurantAvailabilityController.js';
 
 const router = Router();
+
+router.get('/legacy-slugs/:slug', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ slug: await resolveLegacyRestaurantSlug(req.params.slug) });
+});
 
 // Consulta pública deliberadamente mínima: permite que telas já abertas saiam
 // do bloqueio sem revelar faturas, motivo da suspensão ou dados do tenant.

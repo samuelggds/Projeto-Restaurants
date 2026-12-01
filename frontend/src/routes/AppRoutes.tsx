@@ -66,6 +66,7 @@ import {
   TENANT_LOGIN_REDIRECT,
 } from './routeAuthorization';
 import SystemAvailabilityGate from './SystemAvailabilityGate';
+import LegacyRestaurantLink from './LegacyRestaurantLink';
 import SystemMaintenancePage from '../pages/SystemMaintenance/SystemMaintenance';
 import BrowserTabBranding from '../components/BrowserTabBranding/BrowserTabBranding';
 import AppLoadingScreen from '../components/AppLoadingScreen/AppLoadingScreen';
@@ -490,6 +491,7 @@ function BillingGate() {
 export default function AppRoutes() {
   return (
     <BrowserRouter>
+      <LegacyRestaurantLink>
       <CustomDomainTenantProvider>
       <SuperAdminSessionBoundary>
         <BrowserTabBranding />
@@ -618,6 +620,7 @@ export default function AppRoutes() {
         </Suspense>
       </SuperAdminSessionBoundary>
       </CustomDomainTenantProvider>
+      </LegacyRestaurantLink>
     </BrowserRouter>
   );
 }

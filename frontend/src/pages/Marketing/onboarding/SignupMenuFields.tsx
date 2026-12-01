@@ -19,12 +19,13 @@ export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; r
       <p>
         {review
           ? 'Confira os nomes, descrições e preços. Os produtos abaixo vão compor o cardápio do seu restaurante.'
-          : 'Escolha as fotos na galeria ou use a câmera. Envie a frente, o verso e as páginas adicionais em ordem. Você também pode enviar fotos dos pratos. Após confirmar seu e-mail, a IA lê os produtos, aproveita as fotos originais e gera as que faltarem.'}
+          : 'Envie a frente e o verso do cardápio, outras páginas ou uma foto de um prato. Após a confirmação do e-mail, a IA identifica os produtos e cria uma nova foto ilustrativa para cada um usando o nome e a descrição.'}
       </p>
       <fieldset className="gx-trial__fields" disabled={blocked}>
         <label>
           Tipo de foto
           <select
+            name="photoMode"
             value={mode}
             onChange={(e) => setMode(e.target.value === 'product' ? 'product' : 'menu')}
           >
@@ -164,9 +165,7 @@ export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; r
               {item.image && (
                 <figure>
                   <img src={item.image} alt={item.name || 'Produto do cardápio'} />
-                  <figcaption>
-                    {item.generated ? 'Foto ilustrativa gerada por IA' : 'Foto original'}
-                  </figcaption>
+                  <figcaption>Foto ilustrativa gerada por IA</figcaption>
                 </figure>
               )}
               <label>

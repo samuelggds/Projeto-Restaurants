@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import jwt, { type SignOptions } from 'jsonwebtoken';
+import jwt from 'jsonwebtoken';
 import type { Prisma } from '@prisma/client';
 import prisma from '../../../config/prisma.js';
 import { getJwtSecret } from '../../../config/auth.js';
@@ -7,8 +7,13 @@ import { isBundledRestaurantPhoto } from '../../restaurantSettings/utils/normali
 
 const ROTATED_ACTION = 'ADMIN_PORTAL_KEY_ROTATED';
 const REVOKED_ACTION = 'ADMIN_PORTAL_KEY_REVOKED';
-export const ADMIN_PORTAL_GRANT_TTL_SECONDS = 7 * 24 * 60 * 60;
-const GRANT_TTL: SignOptions['expiresIn'] = ADMIN_PORTAL_GRANT_TTL_SECONDS;
+const LEGACY_GRANT_TTL_SECONDS = 7 * 24 * 60 * 60;
+const PORTAL_GRANT_AUDIENCE = 'gastronexa:admin-portal-login';
+const PORTAL_KEY_ID = 'portal-v2';
+
+function portalSigningKey() {
+  return crypto.createHmac('sha256', getJwtSecret()).update(PORTAL_GRANT_AUDIENCE).digest();
+}
 
 export class AdminPortalAccessError extends Error {
   constructor(
@@ -49,6 +54,7 @@ type AdminPortalGrantPayload = jwt.JwtPayload & {
   restaurantId?: number;
   slug?: string;
   rotationAuditLogId?: number;
+  keyHash?: string;
 };
 
 function normalizeSlug(value: unknown) {
@@ -170,7 +176,7 @@ export class AdminPortalAccessService {
     return { revoked: true };
   }
 
-  async exchange(slugInput: unknown, keyInput: unknown) {
+  async exchange(slugInput: unknown, keyInput: unknown, persistent = true) {
     const slug = normalizeSlug(slugInput);
     const key = normalizeKey(keyInput);
     if (!slug || !key) throw new AdminPortalAccessError('Página não encontrada.');
@@ -194,22 +200,23 @@ export class AdminPortalAccessService {
       throw new AdminPortalAccessError('Página não encontrada.');
     }
 
-    const grant = jwt.sign(
-      {
-        type: 'admin_portal_grant',
-        restaurantId: restaurant.id,
-        slug: restaurant.slug,
-        rotationAuditLogId: latest.id,
-      },
-      getJwtSecret(),
-      { expiresIn: GRANT_TTL },
-    );
+    const claims = {
+      type: 'admin_portal_grant',
+      restaurantId: restaurant.id,
+      slug: restaurant.slug,
+      rotationAuditLogId: latest.id,
+    };
+    const grant = persistent
+      ? jwt.sign({ ...claims, keyHash: expectedHash }, portalSigningKey(), {
+          audience: PORTAL_GRANT_AUDIENCE, keyid: PORTAL_KEY_ID, algorithm: 'HS256',
+        })
+      : jwt.sign(claims, getJwtSecret(), { expiresIn: LEGACY_GRANT_TTL_SECONDS, algorithm: 'HS256' });
 
     return {
       grant,
       restaurantId: restaurant.id,
       slug: restaurant.slug,
-      expiresInSeconds: ADMIN_PORTAL_GRANT_TTL_SECONDS,
+      expiresInSeconds: persistent ? null : LEGACY_GRANT_TTL_SECONDS,
     };
   }
 
@@ -249,8 +256,12 @@ export class AdminPortalAccessService {
     if (!slug || !grant) throw new AdminPortalAccessError('Página não encontrada.');
 
     let decoded: AdminPortalGrantPayload;
+    let persistent: boolean;
     try {
-      const verified = jwt.verify(grant, getJwtSecret());
+      persistent = jwt.decode(grant, { complete: true })?.header.kid === PORTAL_KEY_ID;
+      const verified = persistent
+        ? jwt.verify(grant, portalSigningKey(), { algorithms: ['HS256'], audience: PORTAL_GRANT_AUDIENCE })
+        : jwt.verify(grant, getJwtSecret(), { algorithms: ['HS256'] });
       if (!verified || typeof verified === 'string') throw new Error('invalid');
       decoded = verified as AdminPortalGrantPayload;
     } catch {
@@ -259,7 +270,6 @@ export class AdminPortalAccessService {
 
     const restaurantId = Number(decoded.restaurantId || 0);
     const rotationAuditLogId = Number(decoded.rotationAuditLogId || 0);
-    const expiresAtSeconds = Number(decoded.exp || 0);
     if (
       decoded.type !== 'admin_portal_grant' ||
       decoded.slug !== slug ||
@@ -267,13 +277,15 @@ export class AdminPortalAccessService {
       restaurantId <= 0 ||
       !Number.isInteger(rotationAuditLogId) ||
       rotationAuditLogId <= 0 ||
-      !Number.isSafeInteger(expiresAtSeconds) ||
-      expiresAtSeconds <= 0
+      (!persistent && (!Number.isSafeInteger(decoded.exp) || !(decoded.exp! > 0)))
     ) {
       throw new AdminPortalAccessError('Página não encontrada.');
     }
 
-    await assertCurrentRotation(restaurantId, rotationAuditLogId);
+    const rotation = await assertCurrentRotation(restaurantId, rotationAuditLogId);
+    if (persistent && !safeEqual(decoded.keyHash || '', String((rotation.metadata as AdminPortalMetadata | null)?.keyHash || ''))) {
+      throw new AdminPortalAccessError('Página não encontrada.');
+    }
     const restaurant = await prisma.restaurant.findUnique({
       where: { id: restaurantId },
       select: { id: true, slug: true, active: true, accessBlockReason: true },
@@ -286,7 +298,7 @@ export class AdminPortalAccessService {
       valid: true,
       restaurantId: restaurant.id,
       slug: restaurant.slug,
-      expiresAt: new Date(expiresAtSeconds * 1000).toISOString(),
+      expiresAt: decoded.exp ? new Date(decoded.exp * 1000).toISOString() : null,
     };
   }
 }

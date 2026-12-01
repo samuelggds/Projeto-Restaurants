@@ -299,7 +299,7 @@ export function SuperAdminModule({
           <RestaurantsPage data={data} onSelect={(item) => setSelectedRestaurantId(item.id)} />
         );
       case 'signup-requests':
-        return <RestaurantSignupQueue />;
+        return <RestaurantSignupQueue onApproved={actions.refresh} />;
       case 'domains':
         return <DomainsPage data={data} />;
       case 'managed-service':
