@@ -311,7 +311,7 @@ function summarize(state:CartState,description:string[],prefix='Carrinho para re
 function updatedCart(state:CartState,lines:CartLine[],quote:CartQuote|null):CartState {
   return {...state,lines,quote,token:newCartToken('c'),confirmed:false,proposal:null,configuration:null,delivery:null,deliveryAttempts:0,friendlyMode:null,friendlyPayment:null};
 }
-type Operation=CartCommand|{kind:'PROPOSE';lines:CartLine[]};
+type Operation=CartCommand|{kind:'PROPOSE';lines:CartLine[];extendPending?:boolean};
 
 async function runCart(db:TenantDbClient,restaurantId:number,state:CartState,command:Operation,friendly=false):Promise<CartResult> {
   const unchanged=(body:string)=>({state,body:friendly?friendlyCartError(body):body});
@@ -372,7 +372,15 @@ async function runCart(db:TenantDbClient,restaurantId:number,state:CartState,com
     return {state:next,body:summarize(next,priced.descriptions,undefined,friendly)};
   }
   if(command.kind==='PROPOSE') {
-    const lines=appendCartLines(state.lines,command.lines);
+    let base=state.lines;
+    if(state.proposal && command.extendPending!==undefined) {
+      if(!command.extendPending)return unchanged('Você já tem uma sugestão aguardando confirmação. 😊 Responda "pode adicionar" antes de pedir outros itens, ou "limpar carrinho" para começar novamente.');
+      const prior=await quoteCart(db,restaurantId,state.proposal.lines);
+      if(!prior||prior.quote.fingerprint!==state.proposal.quote.fingerprint)
+        return {state:{...state,proposal:null,friendlyPayment:null},body:FRIENDLY_STALE};
+      base=state.proposal.lines;
+    }
+    const lines=appendCartLines(base,command.lines);
     if(!lines)return unchanged(CART_UNAVAILABLE);
     const priced=await quoteCart(db,restaurantId,lines);
     if(!priced)return unchanged(CART_UNAVAILABLE);

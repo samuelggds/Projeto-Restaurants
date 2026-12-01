@@ -1,3 +1,4 @@
+import { naturalCartEnabled, parseNaturalCartSelection, type NaturalCartBatch } from '../domain/restaurantWhatsappAiNaturalCartPolicy.js';
 import { parseWhatsappOrderChange, restaurantWhatsappAiOrderChangesEnabled } from '../domain/restaurantWhatsappAiOrderChangePolicy.js';
 import { resolveWhatsappOrderChange, publishWhatsappOrderCancellation } from './RestaurantWhatsappAiOrderChangeService.js';
 import { whatsappAiMayRespond } from '../domain/restaurantWhatsappAiPreferences.js';
@@ -440,6 +441,19 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
         return applyRestaurantWhatsappAiCart(db,identity,command);
       });
     },
+    async proposeNaturalCart(prepared: NonNullable<Awaited<ReturnType<typeof prepareRestaurantWhatsappAiCatalog>>>, batch?:NaturalCartBatch):Promise<string|null> {
+      if(!naturalCartEnabled()||!restaurantWhatsappAiFriendlyEnabled()||inbound.kind!=='TEXT'||prepared!==preparedCatalog)return null;
+      if(batch&&(batch.lastText!==inbound.text||batch.snapshot!==prepared.snapshot))return FRIENDLY_STALE;
+      const selection=parseNaturalCartSelection(batch?.text??inbound.text,prepared.catalog);
+      if(!selection)return null;
+      const entries=prepared.resolveSimpleSelection(JSON.stringify({kind:'QUOTE_PICKUP',items:selection.items}));
+      if(!entries)return FRIENDLY_STALE;
+      return withActiveClaim(async(db,session)=>{
+        if(session.phase==='HUMAN_HANDOFF')return null;
+        const lines=await makeRestaurantWhatsappAiSimpleLines(db,restaurantId,entries);
+        return lines?applyRestaurantWhatsappAiCart(db,identity,{kind:'PROPOSE',lines,extendPending:selection.continuation},true):FRIENDLY_STALE;
+      });
+    },
     async proposeCart(raw: unknown, prepared: NonNullable<Awaited<ReturnType<typeof prepareRestaurantWhatsappAiCatalog>>>) {
       // Bind the proposal to the authenticated claim's own fresh catalog,
       // not an externally supplied ID or model-supplied reference mapping.
@@ -454,7 +468,8 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
         `;
         if (settled?.status !== 'SETTLED') return null;
         const lines = await makeRestaurantWhatsappAiSimpleLines(db,restaurantId,entries);
-        return lines ? applyRestaurantWhatsappAiCart(db,identity,{kind:'PROPOSE',lines},restaurantWhatsappAiFriendlyEnabled()) : null;
+        return lines ? applyRestaurantWhatsappAiCart(db,identity,{kind:'PROPOSE',lines,
+          ...(naturalCartEnabled()&&restaurantWhatsappAiFriendlyEnabled()?{extendPending:false}:{})},restaurantWhatsappAiFriendlyEnabled()) : null;
       });
     },
     async prepareCatalog() {

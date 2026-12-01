@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
 import {interpretRestaurantWhatsappAiText, type RestaurantWhatsappAiTextCompletion} from '../../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiTextService.js';
+import {prepareRestaurantWhatsappAiCatalog} from '../../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiCatalogService.js';
 import {prisma,runtimePrisma,resetTenantE2EDatabase,seedTenantE2EFixture} from './tenantE2EHarness.js';
 
 test('friendly checkout keeps revisions private and requires exact explicit amount', {timeout:120_000}, async()=>{
   const env={RESTAURANT_WHATSAPP_AI_ENABLED:'true',RESTAURANT_WHATSAPP_AI_CHECKOUT_ENABLED:'true',
-    RESTAURANT_WHATSAPP_AI_FRIENDLY_ENABLED:'true',RESTAURANT_WHATSAPP_AI_ORDER_CHANGES_ENABLED:'true',RESTAURANT_WHATSAPP_AI_PILOT_IDS:'',RESTAURANT_WHATSAPP_AI_IDENTITY_KEY:'12'.repeat(32)};
+    RESTAURANT_WHATSAPP_AI_FRIENDLY_ENABLED:'true',RESTAURANT_WHATSAPP_AI_NATURAL_CART_ENABLED:'true',RESTAURANT_WHATSAPP_AI_ORDER_CHANGES_ENABLED:'true',RESTAURANT_WHATSAPP_AI_PILOT_IDS:'',RESTAURANT_WHATSAPP_AI_IDENTITY_KEY:'12'.repeat(32)};
   const previous=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
   await resetTenantE2EDatabase();
   try {
@@ -49,6 +50,31 @@ test('friendly checkout keeps revisions private and requires exact explicit amou
     assert.equal((await send(inputA,'ver cardápio')).status,'NO_REPLY');
     assert.equal((await send(inputB,'ver cardápio')).status,'REPLY');
     await prisma.restaurantSettings.update({where:{restaurantId:a},data:{whatsappAiEnabled:true}});
+    const naturalPhone='5585666661234';
+    const first=await reply(inputA,'quero 1 Produto A',naturalPhone);
+    assert.match(first,/Sugestão para seu carrinho/u);
+    const next=await reply(inputA,'e mais 1 Produto A',naturalPhone);
+    assert.match(next,/50,00/u);
+    const accepted=await reply(inputA,'pode adicionar',naturalPhone);
+    assert.match(accepted,/50,00/u);
+    const same=await reply(inputA,'ver carrinho',naturalPhone);
+    assert.match(same,/50,00/u);
+    assert.equal(await prisma.order.count(),before);
+    assert.equal((await prisma.product.findUniqueOrThrow({where:{id:fixture.products.a.id}})).stock,5);
+    const catalogA=await prepareRestaurantWhatsappAiCatalog(inputA,a);
+    assert.ok(catalogA);
+    const batch={text:'quero 2 Produto A',lastText:'Produto A',snapshot:catalogA.snapshot};
+    const grouped=(input:typeof inputA,sender:string)=>interpretRestaurantWhatsappAiText(input,
+      {event:'messages.upsert',instance:input.instanceName,data:{key:{id:'grouped-'+String(++n),remoteJid:sender+'@s.whatsapp.net',fromMe:false},
+        messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:'Produto A'}}},fake,undefined,batch);
+    const own=await grouped(inputA,'5585555551234');
+    assert.equal(own.status,'REPLY');
+    if(own.status==='REPLY')assert.match(own.body,/50,00/u);
+    const foreign=await grouped(inputB,'5585555551234');
+    assert.equal(foreign.status,'REPLY');
+    if(foreign.status==='REPLY')assert.doesNotMatch(foreign.body,/Sugestão para seu carrinho/u);
+    assert.equal(await prisma.order.count(),before);
+    assert.equal(calls,0);
     await mount();
     const command='Confirmo o pagamento em dinheiro de R$ 50,00 para retirada. Meu nome é João Silva';
     await reply(inputB,command);

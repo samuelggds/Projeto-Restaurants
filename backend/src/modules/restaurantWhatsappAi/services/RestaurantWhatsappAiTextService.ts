@@ -1,3 +1,4 @@
+import { naturalCartEnabled, type NaturalCartBatch } from '../domain/restaurantWhatsappAiNaturalCartPolicy.js';
 import OpenAI from 'openai';
 import { classifyRestaurantWhatsappText, MAX_MODEL_COMPLETION_TOKENS, RESTAURANT_WHATSAPP_AI_MODEL } from '../domain/restaurantWhatsappAiPolicy.js';
 import {
@@ -61,6 +62,7 @@ type Result = {status:'REPLY';body:string} | {status:'NO_REPLY'};
 export async function interpretRestaurantWhatsappAiText(
   input: ConnectionInput, body: unknown, complete?: RestaurantWhatsappAiTextCompletion,
   audioPipeline?: RestaurantWhatsappAiAudioPipeline,
+  naturalBatch?: NaturalCartBatch,
 ): Promise<Result> {
   const noReply = {status:'NO_REPLY'} as const;
   const claim = await claimRestaurantWhatsappAiInbound(input,body);
@@ -90,6 +92,15 @@ export async function interpretRestaurantWhatsappAiText(
     if (claim.phase === 'HUMAN_HANDOFF') {
       await claim.finish('HUMAN_HANDOFF');
       return noReply;
+    }
+    // A grouped order never enters the command interpreter, audio pipeline or
+    // model. It can only create a cart proposal from the exact fresh catalog.
+    if(naturalBatch){
+      if(!friendly||!naturalCartEnabled()||claim.kind!=='TEXT'||naturalBatch.lastText!==text)
+        return finish('AWAITING_DETAILS',FRIENDLY_HELP);
+      const catalog=await claim.prepareCatalog();
+      const proposal=catalog?await claim.proposeNaturalCart(catalog,naturalBatch):null;
+      return finish('AWAITING_DETAILS',proposal||FRIENDLY_UNAVAILABLE);
     }
     if(!friendly&&claim.kind==='TEXT'&&isWhatsappPixAttempt(text))return finish('AWAITING_DETAILS',await claim.checkoutPix());
     if(!friendly&&claim.kind==='TEXT'&&isDeliveryQuoteAttempt(text))return finish('AWAITING_DETAILS',await claim.quoteDelivery());
@@ -146,6 +157,10 @@ export async function interpretRestaurantWhatsappAiText(
     const catalog = await claim.prepareCatalog();
     if (!catalog) return finish('AWAITING_DETAILS',friendly?FRIENDLY_HELP:CART_HELP);
     if (classification === 'MENU') return finish('AWAITING_ORDER',renderRestaurantWhatsappAiMenu(catalog.catalog)+'\nPara personalizar, envie montar pedido.');
+    if(friendly&&naturalCartEnabled()&&claim.kind==='TEXT'){
+      const natural=await claim.proposeNaturalCart(catalog);
+      if(natural!==null)return finish('AWAITING_DETAILS',natural);
+    }
     const request = buildRestaurantWhatsappAiTextRequest(text,catalog.catalog);
     if (!request) return finish('AWAITING_DETAILS',friendly?FRIENDLY_HELP:RESTAURANT_AI_CLARIFY_REPLY+' '+CART_HELP);
     const provider = complete || createLunaCompletion();
