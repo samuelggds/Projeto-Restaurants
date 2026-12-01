@@ -1,3 +1,5 @@
+import { whatsappContactKey } from '../domain/restaurantWhatsappAiHandoffPolicy.js';
+import { lockWhatsappTransport, whatsappContactAllowsInbound } from './RestaurantWhatsappAiHandoffService.js';
 import { advancedAudioEnabled, classifyAdvancedAudio, AUDIO_TEXT_CONFIRM, AUDIO_CART_CLARIFY } from '../domain/restaurantWhatsappAiAdvancedAudioPolicy.js';
 import { namedCustomizationEnabled, parseNamedCartInput } from '../domain/restaurantWhatsappAiNamedCustomizationPolicy.js';
 import { resolveNamedCustomization } from './RestaurantWhatsappAiCartService.js';
@@ -95,12 +97,17 @@ export async function claimRestaurantWhatsappAiInbound(input: ConnectionInput, b
   if (!keys) return { status: 'REJECTED' } as const;
   const identity = { restaurantId, ...keys };
   const { conversationKey, eventKey } = identity;
+  const contactKey=whatsappContactKey(restaurantId,inbound.jid);
+  if(!contactKey)return {status:'REJECTED'} as const;
   const result = await withTenantDbContext(restaurantId, async (db) => {
+    await lockWhatsappTransport(db,restaurantId);
+    if(!await whatsappContactAllowsInbound(db,restaurantId,contactKey,inbound.timestamp))return {status:'REJECTED'} as const;
     if (!await connectionStillActive(db, restaurantId, binding)) return { status: 'REJECTED' } as const;
     await db.$executeRaw`
-      INSERT INTO "RestaurantWhatsappAiConversation" ("restaurantId", "conversationKey", "expiresAt")
-      VALUES (${restaurantId}, ${conversationKey}, CURRENT_TIMESTAMP + ${CONVERSATION_IDLE_MINUTES} * INTERVAL '1 minute')
-      ON CONFLICT ("restaurantId", "conversationKey") DO NOTHING
+      INSERT INTO "RestaurantWhatsappAiConversation" ("restaurantId", "conversationKey", "contactKey", "expiresAt")
+      VALUES (${restaurantId}, ${conversationKey}, ${contactKey}, CURRENT_TIMESTAMP + ${CONVERSATION_IDLE_MINUTES} * INTERVAL '1 minute')
+      ON CONFLICT ("restaurantId", "conversationKey") DO UPDATE SET "contactKey"=EXCLUDED."contactKey"
+      WHERE "RestaurantWhatsappAiConversation"."contactKey" IS NULL
     `;
     const session = await lockSession(db, identity);
     if (!session) return { status: 'REJECTED' } as const;

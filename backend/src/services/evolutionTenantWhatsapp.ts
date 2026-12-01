@@ -709,6 +709,8 @@ export async function sendTenantEvolutionAiReply(input: {
   if (!current?.whatsappAiEnabled ||
       current.whatsappAiTypingEnabled !== preferences.whatsappAiTypingEnabled ||
       current.whatsappAiMinDelaySeconds !== preferences.whatsappAiMinDelaySeconds) return false;
+  const { whatsappContactMaySend } = await import('../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiHandoffService.js');
+  if(!await whatsappContactMaySend(input.restaurantId,input.jid))return false;
   // Evolution v2 sendText delay is milliseconds and displays composing presence.
   // Once the provider has accepted a dispatch, disabling cannot recall it.
   await evolutionRequest(`/message/sendText/${encodeURIComponent(row.externalInstanceId)}`, {

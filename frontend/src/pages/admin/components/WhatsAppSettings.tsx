@@ -1,3 +1,4 @@
+import { WhatsappConversationControl } from './WhatsappConversationControl';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bike,
@@ -449,6 +450,8 @@ export function WhatsAppSettings({ settings, update }: Props) {
             </fieldset>
             <small className="help">Salve as configurações para aplicar as preferências. O atendimento inteligente depende da conexão do WhatsApp e da liberação do recurso. A digitação e o intervalo serão usados no envio inteligente; o processamento da fila pode acrescentar alguns segundos. Os avisos de pedidos existentes são independentes.</small>
           </section>
+
+          <WhatsappConversationControl key={identity.id} />
 
           <section className="card">
             <header className="card-heading"><span className="step">3</span><div><h3>Mensagens automáticas</h3><p>Defina a mensagem inicial do restaurante e os principais avisos do pedido.</p></div></header>
