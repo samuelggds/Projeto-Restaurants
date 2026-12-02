@@ -24,7 +24,9 @@ describe('commercial solutions', () => {
       );
       expect(page.querySelector('a[href="/ativar/restaurante"]')).not.toBeNull();
       expect(page.querySelector('a[href="' + solution.demo + '"]')).not.toBeNull();
-      expect(page.querySelectorAll('script')).toHaveLength(0);
+      // Content remains available with JavaScript disabled; only first-party consent UI is loaded.
+      expect(page.querySelectorAll('script')).toHaveLength(1);
+      expect(page.querySelector('script[src="/commercial-analytics-v1.js"][defer]')).not.toBeNull();
       expect(page.querySelectorAll('main article')).toHaveLength(6);
       expect(page.querySelectorAll('details')).toHaveLength(3);
       titles.add(page.title);

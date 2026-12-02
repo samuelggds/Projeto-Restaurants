@@ -166,7 +166,11 @@ export default function OpeningStatus({ receipt, initialProof }: Props) {
               disabled={busy}
               onClick={() =>
                 void run(async () => {
-                  setStatus(await submitRestaurantOpening(proof));
+                  const result = await submitRestaurantOpening(proof);
+                  setStatus(result);
+                  if (result.status === 'PENDING' || result.status === 'APPROVED') {
+                    window.dispatchEvent(new Event('gx:commercial-trial-confirmed'));
+                  }
                 })
               }
             >

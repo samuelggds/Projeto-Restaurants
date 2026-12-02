@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { buildCommercialHome, COMMERCIAL_HOME_FILE } from './src/config/commercialSeo';
 import { COMMERCIAL_SOLUTIONS } from './src/config/commercialSolutions';
 import {
+  COMMERCIAL_TRIAL_FILE,
+  withCommercialAnalytics,
+} from './src/config/commercialAnalyticsHtml';
+import {
   buildCommercialSitemap,
   findCommercialSolution,
   renderCommercialSolution,
@@ -32,6 +36,7 @@ export default defineConfig({
         if (!dir) throw new Error('Commercial SEO requires a build output directory');
         const appHtml = readFileSync(resolve(dir, 'index.html'), 'utf8');
         writeFileSync(resolve(dir, COMMERCIAL_HOME_FILE), buildCommercialHome(appHtml));
+        writeFileSync(resolve(dir, COMMERCIAL_TRIAL_FILE), withCommercialAnalytics(appHtml));
         const solutionsDir = resolve(dir, SOLUTION_ARTIFACT_DIRECTORY);
         mkdirSync(solutionsDir, { recursive: true });
         for (const solution of COMMERCIAL_SOLUTIONS) {

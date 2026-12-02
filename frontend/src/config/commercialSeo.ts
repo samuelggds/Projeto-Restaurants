@@ -1,3 +1,5 @@
+import { withCommercialAnalytics } from './commercialAnalyticsHtml';
+
 export const COMMERCIAL_HOME_URL = 'https://www.gastronexa.com.br/';
 export const COMMERCIAL_HOME_FILE = '__gastronexa-commercial.html';
 export const COMMERCIAL_HOME_TITLE = 'GastroNexa | Sistema de gestão para restaurantes';
@@ -89,7 +91,7 @@ export function buildCommercialHome(appHtml: string) {
     throw new Error('Invalid SPA HTML for commercial SEO');
   }
 
-  return appHtml
+  return withCommercialAnalytics(appHtml)
     .replace(titlePattern, `<title>${COMMERCIAL_HOME_TITLE}</title>`)
     .replace(
       descriptionPattern,

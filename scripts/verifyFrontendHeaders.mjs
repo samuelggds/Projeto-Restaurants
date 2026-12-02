@@ -109,6 +109,12 @@ try {
   const cases = [
     ['/', false],
     ['/admin', false],
+    ['/ativar/restaurante', false],
+    ['/ativar/restaurante/', false],
+    ['/solucoes/cardapio-digital', false],
+    ['/solucoes/cardapio-digital/', false],
+    ['/solucoes/unknown', false],
+    ['/restaurant-example', false],
     ['/kitchen', false],
     ['/assets/app.js', false],
     ['/help-preview.html', true],
@@ -143,6 +149,9 @@ try {
       const scriptSrc = directives.get('script-src') || '';
       const frameSrc = directives.get('frame-src') || '';
       const connectSrc = directives.get('connect-src') || '';
+      const commercial = ['/', '/ativar/restaurante', '/ativar/restaurante/', '/solucoes/cardapio-digital', '/solucoes/cardapio-digital/'].includes(path);
+      assert.equal(scriptSrc.split(/\s+/u).includes('https://www.googletagmanager.com'), commercial, path);
+      assert.equal(connectSrc.split(/\s+/u).includes('https://*.google-analytics.com'), commercial, path);
       assert.match(connectSrc, /https:\/\/api\.headers\.test/u, path);
       assert.match(
         scriptSrc,

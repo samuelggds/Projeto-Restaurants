@@ -1,4 +1,5 @@
 import { COMMERCIAL_HOME_URL } from './commercialSeo';
+import { COMMERCIAL_ANALYTICS_HEAD } from './commercialAnalyticsHtml';
 import { COMMERCIAL_SOLUTIONS, type CommercialSolution } from './commercialSolutions';
 import { RESTAURANT_TRIAL_PATH } from '../pages/Marketing/marketingPaths';
 
@@ -92,6 +93,7 @@ export function renderCommercialSolution(solution: CommercialSolution) {
   <meta property="og:title" content="${title}">
   <meta property="og:description" content="${description}">
   <link rel="stylesheet" href="/marketing-solutions.css">
+  ${COMMERCIAL_ANALYTICS_HEAD}
 </head>
 <body>
   <header class="site-header">
@@ -109,7 +111,7 @@ export function renderCommercialSolution(solution: CommercialSolution) {
           <p class="eyebrow">Tecnologia para restaurantes</p>
           <h1>${escapeHtml(solution.title)}</h1>
           <p class="intro">${escapeHtml(solution.intro)}</p>
-          <div class="actions"><a class="button" href="${RESTAURANT_TRIAL_PATH}">Solicitar teste grátis</a><a class="button outline" href="${escapeHtml(solution.demo)}">Ver demonstração</a></div>
+          <div class="actions"><a class="button" href="${RESTAURANT_TRIAL_PATH}">Solicitar teste grátis</a><a class="button outline" data-gx-demo href="${escapeHtml(solution.demo)}">Ver demonstração</a></div>
           <p class="note">O teste começa após a aprovação do cadastro. Recursos e condições variam por plano.</p>
         </div>
         <figure class="preview">
