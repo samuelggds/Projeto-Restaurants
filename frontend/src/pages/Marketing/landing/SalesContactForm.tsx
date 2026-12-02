@@ -152,6 +152,7 @@ export function SalesContactForm({
       });
       if (response.data?.received !== true) throw new Error('Contato não confirmado.');
       setStatus('success');
+      window.dispatchEvent(new Event('gx:commercial-contact-confirmed'));
     } catch (submissionFailure) {
       setError(submissionError(submissionFailure));
       setStatus('idle');

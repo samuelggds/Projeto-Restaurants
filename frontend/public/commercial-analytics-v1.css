@@ -1,0 +1,73 @@
+#gx-analytics-preferences {
+  font-family: system-ui, sans-serif;
+  color: #291322;
+  background: #fff7e7;
+  text-align: center;
+  padding: 0.5rem;
+}
+
+#gx-analytics-preferences button {
+  font: inherit;
+  cursor: pointer;
+  color: #291322;
+  background: #fff7e7;
+  border: 1px solid #541322;
+  border-radius: 0.5rem;
+  padding: 0.65rem 0.8rem;
+  min-height: 44px;
+  font-weight: 600;
+}
+
+#gx-analytics-preferences button:focus-visible,
+#gx-analytics-preferences a:focus-visible {
+  outline: 3px solid #008390;
+  outline-offset: 3px;
+}
+
+.gx-analytics-notice {
+  position: fixed;
+  z-index: 1000;
+  inset: auto 1rem 1rem;
+  max-width: 42rem;
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  margin-inline: auto;
+  background: #fff7e7;
+  color: #291322;
+  border: 1px solid #541322;
+  box-shadow: 0 8px 32px #29132233;
+  border-radius: 0.9rem;
+  padding: 1.1rem;
+  text-align: left;
+  line-height: 1.5;
+}
+
+.gx-analytics-notice[hidden] {
+  display: none;
+}
+
+.gx-analytics-notice h2 {
+  font-size: 1.15rem;
+  margin: 0 0 0.5rem;
+}
+
+.gx-analytics-notice p {
+  margin: 0 0 0.6rem;
+  font-size: 0.95rem;
+}
+
+.gx-analytics-notice a {
+  color: #541322;
+  text-decoration: underline;
+}
+
+.gx-analytics-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.8rem;
+}
+
+.gx-analytics-actions button {
+  flex: 1 1 12rem;
+}

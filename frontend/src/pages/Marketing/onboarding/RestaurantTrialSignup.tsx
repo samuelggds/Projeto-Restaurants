@@ -217,6 +217,9 @@ export default function RestaurantTrialSignup() {
         password,
       });
       setReceipt(result);
+      if (result.status === 'PENDING' || result.status === 'APPROVED') {
+        window.dispatchEvent(new Event('gx:commercial-trial-confirmed'));
+      }
       menu.clear();
       setChallenge(null);
     } catch (err) {
