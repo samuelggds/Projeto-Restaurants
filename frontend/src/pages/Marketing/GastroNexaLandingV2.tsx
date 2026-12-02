@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { COMMERCIAL_HOME_TITLE } from '../../config/commercialSeo';
 import { approvedLandingMarkup } from './GastroNexaApprovedMarkup';
 import { ApprovedPage } from './GastroNexaApprovedPage.styles';
 import { SalesContactForm } from './landing/SalesContactForm';
@@ -22,7 +23,7 @@ export default function GastroNexaLandingV2() {
   const [mounts, setMounts] = useState<MountTargets | null>(null);
 
   useEffect(() => {
-    document.title = 'GastroNexa | Cardápio digital, pedidos e gestão';
+    document.title = COMMERCIAL_HOME_TITLE;
   }, []);
 
   // The approved HTML is inserted by React as one DOM subtree. Attach to the
@@ -36,8 +37,12 @@ export default function GastroNexaLandingV2() {
     const demo = element.querySelector('#gx-interactive-demo-root');
     if (!hero || !roles || !plans || !demo) return;
     setMounts((previous) =>
-      previous?.hero === hero && previous.roles === roles && previous.plans === plans && previous.demo === demo
-        ? previous : { hero, roles, plans, demo },
+      previous?.hero === hero &&
+      previous.roles === roles &&
+      previous.plans === plans &&
+      previous.demo === demo
+        ? previous
+        : { hero, roles, plans, demo },
     );
   }, []);
 
@@ -64,7 +69,6 @@ export default function GastroNexaLandingV2() {
       toggle?.setAttribute('aria-expanded', 'false');
       toggle?.setAttribute('aria-label', 'Abrir menu');
     }
-
   };
 
   const handleMenuKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -92,9 +96,7 @@ export default function GastroNexaLandingV2() {
             mounts.hero,
           )
         : null}
-      {mounts
-        ? createPortal(<ApprovedMarketingPlans />, mounts.plans)
-        : null}
+      {mounts ? createPortal(<ApprovedMarketingPlans />, mounts.plans) : null}
       {mounts ? createPortal(<GastroNexaInteractiveDemo />, mounts.demo) : null}
       {mounts ? createPortal(<RestaurantTeamPanels />, mounts.roles) : null}
     </ApprovedPage>
