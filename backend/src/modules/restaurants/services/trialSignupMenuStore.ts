@@ -32,9 +32,12 @@ export async function retainRequestedMenuImages(tx: Prisma.TransactionClient, re
 
 // Fixed 24h windows survive restarts and new OTPs. Every provider attempt counts,
 // including an ambiguous timeout. The transaction rolls both counters back on denial.
-export async function reserveTrialMenuOperation(tx: Prisma.TransactionClient, ownerKey: string, operation: 'read' | 'generate') {
+export async function reserveTrialMenuOperation(tx: Prisma.TransactionClient, ownerKey: string, operation: 'read' | 'generate' | 'upload') {
   const limits = operation === 'read' ? { owner: 6, platform: 240 } : { owner: MAX_SIGNUP_MENU_ITEMS, platform: 120 };
-  for (const [scope, limit] of [[ownerKey, limits.owner], ['global', limits.platform]] as const) {
+  // Manual uploads do not consume the AI allowance. Permit a full menu and replacements.
+  const quotas = operation === 'upload' ? [[ownerKey, MAX_SIGNUP_MENU_ITEMS * 2]] as const
+    : [[ownerKey, limits.owner], ['global', limits.platform]] as const;
+  for (const [scope, limit] of quotas) {
     const key = `trialmenu:${operation}:${scope}`;
     const rows = await tx.$queryRaw<{ totalHits: number }[]>`
       INSERT INTO "RuntimeRateLimit" ("key", "totalHits", "resetTime")
@@ -44,34 +47,50 @@ export async function reserveTrialMenuOperation(tx: Prisma.TransactionClient, ow
         "resetTime" = CASE WHEN "RuntimeRateLimit"."resetTime" <= clock_timestamp() THEN clock_timestamp() + interval '24 hours' ELSE "RuntimeRateLimit"."resetTime" END
       WHERE "RuntimeRateLimit"."resetTime" <= clock_timestamp() OR "RuntimeRateLimit"."totalHits" < ${limit}
       RETURNING "totalHits"`;
-    if (!rows.length) throw new TrialSignupError(429, 'O limite diário desta função de IA foi atingido. Você pode revisar seus produtos e continuar o cadastro.', 'TRIAL_MENU_QUOTA');
+    if (!rows.length) {
+      if (operation === 'upload') throw new TrialSignupError(429, 'O limite diário de novas fotos enviadas foi atingido.', 'TRIAL_MENU_UPLOAD_QUOTA');
+      throw new TrialSignupError(429, 'O limite diário desta função de IA foi atingido. Você pode revisar seus produtos e continuar o cadastro.', 'TRIAL_MENU_QUOTA');
+    }
   }
 }
 
+function storeDraftPhoto(ownerKey: string, fingerprint: string, image: string | null) {
+  return prisma.$transaction(async (tx) => {
+    const imageId = randomUUID();
+    // Reclaim expired entries even if the cleanup worker hasn't run yet.
+    const inserted = await tx.$executeRaw`
+      INSERT INTO "TrialSignupMenuAsset" ("id", "ownerKey", "fingerprint", "image", "expiresAt")
+      VALUES (${imageId}::uuid, ${ownerKey}, ${fingerprint}, ${image}, now() + interval '2 hours')
+      ON CONFLICT ("ownerKey", "fingerprint") DO UPDATE SET
+        "id" = EXCLUDED."id", "image" = EXCLUDED."image", "expiresAt" = EXCLUDED."expiresAt"
+      WHERE "TrialSignupMenuAsset"."requestId" IS NULL AND "TrialSignupMenuAsset"."expiresAt" <= now()`;
+    if (inserted) {
+      await reserveTrialMenuOperation(tx, ownerKey, image === null ? 'generate' : 'upload');
+      return { imageId, image };
+    }
+    const [existing] = await tx.$queryRaw<{ id: string; image: string | null }[]>`
+      SELECT "id", "image" FROM "TrialSignupMenuAsset" WHERE "ownerKey" = ${ownerKey} AND "fingerprint" = ${fingerprint} AND "requestId" IS NULL`;
+    if (!existing?.image) {
+      throw new TrialSignupError(409, image === null
+        ? 'A foto deste produto já está sendo gerada. Aguarde e tente novamente.'
+        : 'Esta foto não está disponível para o rascunho atual.');
+    }
+    return { imageId: existing.id, image: existing.image };
+  });
+}
+
 export const trialMenuStore = {
-  async startGeneration(ownerKey: string, name: string, description: string, variationId?: string) {
+  startGeneration(ownerKey: string, name: string, description: string, variationId?: string) {
     // A deliberate new take has its own key. Retries of that take reuse the result.
     const fingerprint = createHash('sha256')
       .update(JSON.stringify(['studio-v1', name, description, variationId ?? null]))
       .digest('hex');
-    return prisma.$transaction(async (tx) => {
-      const imageId = randomUUID();
-      // Reclaim expired entries even if the cleanup worker hasn't run yet.
-      const inserted = await tx.$executeRaw`
-        INSERT INTO "TrialSignupMenuAsset" ("id", "ownerKey", "fingerprint", "expiresAt")
-        VALUES (${imageId}::uuid, ${ownerKey}, ${fingerprint}, now() + interval '2 hours')
-        ON CONFLICT ("ownerKey", "fingerprint") DO UPDATE SET
-          "id" = EXCLUDED."id", "image" = NULL, "expiresAt" = EXCLUDED."expiresAt"
-        WHERE "TrialSignupMenuAsset"."requestId" IS NULL AND "TrialSignupMenuAsset"."expiresAt" <= now()`;
-      if (inserted) {
-        await reserveTrialMenuOperation(tx, ownerKey, 'generate');
-        return { imageId, image: null };
-      }
-      const [existing] = await tx.$queryRaw<{ id: string; image: string | null }[]>`
-        SELECT "id", "image" FROM "TrialSignupMenuAsset" WHERE "ownerKey" = ${ownerKey} AND "fingerprint" = ${fingerprint} AND "requestId" IS NULL`;
-      if (!existing?.image) throw new TrialSignupError(409, 'A foto deste produto já está sendo gerada. Aguarde e tente novamente.');
-      return { imageId: existing.id, image: existing.image };
-    });
+    return storeDraftPhoto(ownerKey, fingerprint, null);
+  },
+
+  saveUpload(ownerKey: string, image: string) {
+    const fingerprint = createHash('sha256').update('manual-photo-v1:').update(image).digest('hex');
+    return storeDraftPhoto(ownerKey, fingerprint, image);
   },
 
   async finishGeneration(ownerKey: string, id: string, image: string) {

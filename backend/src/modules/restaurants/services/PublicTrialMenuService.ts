@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import prisma from '../../../config/prisma.js';
-import { photoModeSchema } from '../../menuImport/services/menuPhotoExtraction.js';
-import { trialMenuMedia } from './trialMenuMedia.js';
+import { photoModeSchema, readMenuPhoto } from '../../menuImport/services/menuPhotoExtraction.js';
+import { trialMenuMedia, TrialMenuMediaError } from './trialMenuMedia.js';
 import { menuOwnerKey, menuTokenSchema, TrialSignupError, verifyMenuSession } from './trialSignupCredentials.js';
 import { reserveTrialMenuOperation, menuProductFields, trialMenuStore } from './trialSignupMenuStore.js';
 import type { Prisma } from '@prisma/client';
@@ -17,6 +17,10 @@ export const trialGenerateSchema = z.strictObject({
   name: menuProductFields.name,
   description: menuProductFields.description.default(''),
   variationId: z.uuid().optional(),
+});
+export const trialUploadSchema = z.strictObject({
+  menuToken: menuTokenSchema,
+  image: trialPreviewSchema.shape.imageDataUrl,
 });
 
 export async function ensureDraftOwnerAvailable(email: string, db: Prisma.TransactionClient = prisma) {
@@ -40,6 +44,14 @@ export async function previewTrialMenu(data: z.infer<typeof trialPreviewSchema>)
   await prisma.$transaction((tx) => reserveTrialMenuOperation(tx, ownerKey, 'read'));
   const items = await trialMenuMedia.extract(data.imageDataUrl, data.photoMode);
   return { items: items.map((item) => ({ ...item, image: null, imageId: null })) };
+}
+
+export async function uploadTrialMenuPhoto(data: z.infer<typeof trialUploadSchema>) {
+  const ownerKey = await availableOwnerKey(data.menuToken);
+  const photo = await readMenuPhoto(data.image).catch(() => {
+    throw new TrialMenuMediaError(422, 'Escolha uma foto do produto em JPG, PNG ou WebP válida.');
+  });
+  return trialMenuStore.saveUpload(ownerKey, photo.url);
 }
 
 export async function generateTrialMenuImage(data: z.infer<typeof trialGenerateSchema>) {

@@ -134,6 +134,20 @@ export async function generateTrialProductPhoto(
   return data;
 }
 
+export async function uploadTrialProductPhoto(
+  menuToken: string,
+  image: string,
+  signal: AbortSignal,
+) {
+  const { data } = await axios.post<{ imageId: string; image: string }>(
+    '/restaurant-trials/menu/upload-photo',
+    { menuToken, image },
+    { ...publicRequest(), signal },
+  );
+  if (!data?.imageId || !data.image) throw new Error('Não foi possível salvar a foto escolhida.');
+  return data;
+}
+
 export type TrialProof =
   | { challenge: string; code: string }
   | {

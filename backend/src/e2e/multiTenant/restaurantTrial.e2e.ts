@@ -3,6 +3,7 @@ import { after, test } from 'node:test';
 import nodemailer from 'nodemailer';
 import bcrypt from 'bcrypt';
 import { randomUUID } from 'node:crypto';
+import sharp from 'sharp';
 import { trialMenuMedia } from '../../modules/restaurants/services/trialMenuMedia.js';
 import { issueMenuSession, menuOwnerKey } from '../../modules/restaurants/services/trialSignupCredentials.js';
 import authTokenService from '../../modules/auth/services/AuthTokenService.js';
@@ -37,7 +38,7 @@ test('duas contas inéditas leem suas fotos e abrem lojas mesmo com endereços s
     assert.equal(existing.response.status, 409); assert.equal(existing.data.code, 'TRIAL_EMAIL_IN_USE');
   }
   assert.equal(provider.mock.callCount(), 0);
-  const signups: { email: string; menuToken: string; id: string }[] = [];
+  const signups: { email: string; menuToken: string; id: string; manualPhoto: string }[] = [];
   for (const email of ['vila_pizza@example.test', 'mesa_dois@example.test']) {
     const menuToken = issueMenuSession(email, randomUUID()).menuToken;
     const result = await preview(menuToken);
@@ -48,11 +49,21 @@ test('duas contas inéditas leem suas fotos e abrem lojas mesmo com endereços s
     const generated = await post('menu-image', { menuToken, name, description });
     assert.equal(generated.response.status, 200, JSON.stringify(generated.data));
     assert.deepEqual(generator.mock.calls.at(-1)?.arguments, [{ name, description }]);
-    const menuItems = [{ name, description, category, price, imageId: generated.data.imageId }];
+    const background = signups.length === 0 ? '#fc8531' : '#71bf69';
+    const jpeg = await sharp({ create: { width: 160, height: 120, channels: 3, background } }).jpeg().toBuffer();
+    const upload = { menuToken, image: 'data:image/jpeg;base64,' + jpeg.toString('base64') };
+    const manual = await post('menu/upload-photo', upload);
+    assert.equal(manual.response.status, 200, JSON.stringify(manual.data));
+    assert.match(manual.data.image, /^data:image\/webp;base64,/u);
+    assert.deepEqual((await post('menu/upload-photo', upload)).data, manual.data);
+    const menuItems = [
+      { name, description, category, price, imageId: generated.data.imageId },
+      { name: 'Pizza artesanal', description: 'Foto da cozinha', category, price: 42, imageId: manual.data.imageId },
+    ];
     const registered = await post('requests', { email, menuToken, menuItems, restaurantName: 'Loja nova', ownerName: 'Dona da loja',
       password: 'PizzaDaCasa!234', whatsapp: '11999990000', category: 'PIZZARIA', plan: 'BASICO', quotedMonthlyFee: 79.9, quotedTrialDays: 7 });
     assert.equal(registered.response.status, 201, JSON.stringify(registered.data));
-    signups.push({ email, menuToken, id: registered.data.requestId });
+    signups.push({ email, menuToken, id: registered.data.requestId, manualPhoto: manual.data.image });
   }
   const approvals = await Promise.all(signups.map(({ id }) =>
     apiRequest(app.baseUrl, '/super-admin/signup-requests/' + id, admin, { method: 'PATCH', json: {decision: 'APPROVED'} }),
@@ -62,9 +73,14 @@ test('duas contas inéditas leem suas fotos e abrem lojas mesmo com endereços s
   }
   const stores = await prisma.restaurant.findMany({where: {email: {in: signups.map(({email}) => email)}}});
   assert.deepEqual(stores.map(store => store.slug).sort(), ['loja-nova', 'loja-nova-2']);
-  for (const {email, menuToken} of signups) {
+  assert.notEqual(signups[0].manualPhoto, signups[1].manualPhoto);
+  for (const {email, menuToken, manualPhoto} of signups) {
     const store = await prisma.restaurant.findUniqueOrThrow({where: {email}});
-    assert.equal((await prisma.product.findFirstOrThrow({where: {restaurantId: store.id}})).image, illustration);
+    const photos = await prisma.product.findMany({ where: { restaurantId: store.id }, select: { name: true, image: true } });
+    assert.deepEqual(new Map(photos.map((row) => [row.name, row.image])), new Map([
+      ['Pizza da casa', illustration],
+      ['Pizza artesanal', manualPhoto],
+    ]));
     // Case-folding still recognizes the same literal address after approval.
     await prisma.restaurant.update({where: {id: store.id}, data: {email: email.toUpperCase()}});
     await prisma.user.update({where: {email}, data: {email: email.toUpperCase()}});

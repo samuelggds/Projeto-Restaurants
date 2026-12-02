@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { isAxiosError } from 'axios';
-import { createMenuReadingImage } from '../../../utils/persistentImage';
+import {
+  createMenuReadingImage,
+  createPersistentImageDataUrl,
+} from '../../../utils/persistentImage';
 import {
   generateTrialProductPhoto,
   readTrialMenuPhoto,
   trialRequestError,
+  uploadTrialProductPhoto,
   type TrialMenuItem,
   type TrialMenuProduct,
   type TrialMenuSession,
@@ -20,7 +24,14 @@ type MenuFile = {
   error?: string;
   fingerprint?: string;
 };
-type Product = TrialMenuItem & { id: string; prepareOnVerification?: boolean; imageError?: string };
+type Product = TrialMenuItem & {
+  id: string;
+  prepareOnVerification?: boolean;
+  pendingPhoto?: string;
+  manualPhoto?: boolean;
+  imageError?: string;
+};
+type MenuJob = 'reading' | 'generating' | 'uploading';
 const makeId = () => crypto.randomUUID();
 export const MAX_SIGNUP_PRODUCTS = 100;
 
@@ -50,7 +61,7 @@ export function useSignupMenu() {
   const [selection, setSelection] = useState<Set<string> | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [job, setJob] = useState<'reading' | 'generating' | null>(null);
+  const [job, setJob] = useState<MenuJob | null>(null);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
 
@@ -90,7 +101,7 @@ export function useSignupMenu() {
     ]);
   }
 
-  function edit(id: string, values: Partial<TrialMenuItem>) {
+  function edit(id: string, values: Partial<Omit<Product, 'id'>>) {
     setItems((current) => current.map((item) => (item.id === id ? { ...item, ...values } : item)));
   }
 
@@ -105,7 +116,7 @@ export function useSignupMenu() {
     );
   }
 
-  async function run(kind: 'reading' | 'generating', work: (signal: AbortSignal) => Promise<void>) {
+  async function run(kind: MenuJob, work: (signal: AbortSignal) => Promise<void>) {
     if (controller.current) return;
     const request = new AbortController();
     controller.current = request;
@@ -136,13 +147,77 @@ export function useSignupMenu() {
     setFiles((current) => current.map((file) => (file.id === id ? { ...file, ...values } : file)));
   }
 
+  async function sendPhoto(
+    verified: TrialMenuSession,
+    item: Product,
+    image: string,
+    signal: AbortSignal,
+  ) {
+    setNotice(`Enviando a foto de ${item.name.trim() || 'seu produto'}…`);
+    try {
+      const photo = await uploadTrialProductPhoto(verified.menuToken, image, signal);
+      if (!signal.aborted)
+        edit(item.id, {
+          ...photo,
+          manualPhoto: true,
+          pendingPhoto: undefined,
+          imageError: undefined,
+        });
+    } catch (cause) {
+      if (!signal.aborted)
+        edit(item.id, {
+          imageError: trialRequestError(
+            cause,
+            'Não foi possível enviar a foto. Tente novamente ou escolha outra imagem.',
+          ),
+        });
+    }
+  }
+
+  function choosePhoto(item: Product, file: File, review: boolean) {
+    void run('uploading', async (signal) => {
+      setNotice('Preparando a foto escolhida…');
+      let image: string;
+      try {
+        image = await createPersistentImageDataUrl(file, 1280);
+      } catch (cause) {
+        if (!signal.aborted)
+          edit(item.id, {
+            imageError:
+              cause instanceof Error ? cause.message : 'Não foi possível abrir a foto escolhida.',
+          });
+        return;
+      }
+      if (signal.aborted) return;
+      edit(item.id, { pendingPhoto: image, imageError: undefined });
+      if (session && review) await sendPhoto(session, item, image, signal);
+    });
+  }
+
+  function retryPhoto(item: Product) {
+    const image = item.pendingPhoto;
+    if (session && image)
+      void run('uploading', (signal) => sendPhoto(session, item, image, signal));
+  }
+
+  function removePhoto(id: string) {
+    edit(id, {
+      image: null,
+      imageId: null,
+      manualPhoto: false,
+      pendingPhoto: undefined,
+      imageError: undefined,
+      prepareOnVerification: false,
+    });
+  }
+
   function readFiles(verified: TrialMenuSession, onlyFileId?: string) {
     setSession(verified);
     const pending = files.filter(
       (file) => !file.processed && (!onlyFileId || file.id === onlyFileId),
     );
     const typed = items.filter((item) => item.prepareOnVerification && item.name.trim());
-    if (!pending.length && !typed.length) return;
+    if (!pending.length && !typed.length && !items.some((item) => item.pendingPhoto)) return;
     void run('reading', async (signal) => {
       const seen = new Set(files.filter((file) => file.processed).map((file) => file.fingerprint));
       const draft = items.map((item) =>
@@ -200,9 +275,6 @@ export function useSignupMenu() {
             break;
         }
       }
-      const missing = draft.filter(
-        (item) => toPhotograph.has(item.id) && !item.image && item.name.trim(),
-      );
       if (draft.length > MAX_SIGNUP_PRODUCTS || selection) {
         setSelection(
           (current) =>
@@ -210,8 +282,31 @@ export function useSignupMenu() {
         );
         return;
       }
-      if (missing.length && !signal.aborted) await generatePhotos(verified, missing, signal);
+      await preparePhotos(verified, draft, signal, toPhotograph);
     });
+  }
+
+  async function preparePhotos(
+    verified: TrialMenuSession,
+    products: Product[],
+    signal: AbortSignal,
+    toPhotograph?: Set<string>,
+  ) {
+    for (const item of products) {
+      if (signal.aborted) return;
+      if (item.pendingPhoto) {
+        setJob('uploading');
+        await sendPhoto(verified, item, item.pendingPhoto, signal);
+      }
+    }
+    const missing = products.filter(
+      (item) =>
+        !item.image &&
+        !item.pendingPhoto &&
+        item.name.trim() &&
+        (!toPhotograph || toPhotograph.has(item.id)),
+    );
+    if (missing.length && !signal.aborted) await generatePhotos(verified, missing, signal);
   }
 
   async function generatePhotos(
@@ -252,6 +347,8 @@ export function useSignupMenu() {
                 ...row,
                 imageId: photo.imageId,
                 image: photo.image,
+                manualPhoto: false,
+                pendingPhoto: undefined,
                 imageError: undefined,
               }
             : row,
@@ -280,23 +377,27 @@ export function useSignupMenu() {
     const kept = items.filter((item) => selection.has(item.id));
     setItems(kept);
     setSelection(null);
-    const missing = kept.filter((item) => !item.image && item.name.trim());
-    if (missing.length)
-      void run('generating', (signal) => generatePhotos(session, missing, signal));
+    void run('reading', (signal) => preparePhotos(session, kept, signal));
   }
 
   function resetSession(keepImages = true) {
     stop();
     setSession(null);
-    if (!keepImages) {
-      setItems((current) =>
-        current.map((item) => ({
+    setItems((current) =>
+      current.map((item) => {
+        if (keepImages && !item.manualPhoto) return item;
+        return {
           ...item,
+          pendingPhoto:
+            item.pendingPhoto ?? (item.manualPhoto ? (item.image ?? undefined) : undefined),
+          manualPhoto: false,
           image: null,
           imageId: null,
           imageError: undefined,
-        })),
-      );
+        };
+      }),
+    );
+    if (!keepImages) {
       setFiles((current) => current.filter((file) => !file.processed));
     }
   }
@@ -310,6 +411,11 @@ export function useSignupMenu() {
   }
 
   function reviewedProducts(): TrialMenuProduct[] {
+    if (items.some((item) => item.pendingPhoto)) {
+      throw new Error(
+        'Envie ou retire as fotos escolhidas que ainda estão pendentes antes de continuar.',
+      );
+    }
     return items.map(({ name, category, description, price, imageId }) => {
       if (
         !name.trim() ||
@@ -347,6 +453,9 @@ export function useSignupMenu() {
     edit,
     readFiles,
     generate,
+    choosePhoto,
+    retryPhoto,
+    removePhoto,
     stop,
     clear,
     resetSession,

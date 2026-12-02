@@ -4,7 +4,9 @@ import { MAX_SIGNUP_PRODUCTS, type SignupMenu } from './useSignupMenu';
 
 export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; review?: boolean }) {
   const [mode, setMode] = useState<'menu' | 'product'>('menu');
-  const missingPhotos = menu.items.filter((item) => !item.image && item.name.trim());
+  const missingPhotos = menu.items.filter(
+    (item) => !item.image && !item.pendingPhoto && item.name.trim(),
+  );
   const pendingPhotos = menu.files.filter((file) => !file.processed);
   const pages = menu.files.filter((file) => file.mode === 'menu').map((file) => file.id);
   const blocked = Boolean(menu.job);
@@ -19,7 +21,7 @@ export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; r
       <p>
         {review
           ? 'Confira os nomes, descrições e preços. Os produtos abaixo vão compor o cardápio do seu restaurante.'
-          : 'Envie a frente e o verso do cardápio, outras páginas ou uma foto de um prato. Após a confirmação do e-mail, a IA identifica os produtos e cria uma nova foto ilustrativa para cada um usando o nome e a descrição.'}
+          : 'Envie fotos das páginas do cardápio ou dos pratos, ou digite seus produtos. Você pode escolher uma foto do aparelho para cada produto. Após confirmar o e-mail, a IA lê as páginas e gera fotos pelo nome e pela descrição dos pratos que ainda estão sem imagem.'}
       </p>
       <fieldset className="gx-trial__fields" disabled={blocked}>
         <label>
@@ -162,10 +164,17 @@ export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; r
                   Remover
                 </button>
               </div>
-              {item.image && (
+              {(item.pendingPhoto || item.image) && (
                 <figure>
-                  <img src={item.image} alt={item.name || 'Produto do cardápio'} />
-                  <figcaption>Foto ilustrativa gerada por IA</figcaption>
+                  <img
+                    src={item.pendingPhoto || item.image || undefined}
+                    alt={item.name || 'Produto do cardápio'}
+                  />
+                  <figcaption>
+                    {item.pendingPhoto || item.manualPhoto
+                      ? 'Foto escolhida por você'
+                      : 'Foto ilustrativa gerada por IA'}
+                  </figcaption>
                 </figure>
               )}
               <label>
@@ -219,30 +228,60 @@ export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; r
                   />
                 </label>
               </div>
-              {review && (
-                <>
-                  {item.imageError ? (
-                    <p role="alert">{item.imageError}</p>
-                  ) : (
-                    !item.image && <span>Foto pendente</span>
-                  )}
+              <div className="gx-signup-menu__uploads">
+                <label>
+                  <ImagePlus size={17} aria-hidden="true" />{' '}
+                  {item.pendingPhoto || item.image
+                    ? 'Trocar foto do produto'
+                    : 'Escolher foto do produto'}
+                  <input
+                    type="file"
+                    name={`itemPhoto-${index}`}
+                    accept={accept}
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = '';
+                      if (file) menu.choosePhoto(item, file, review);
+                    }}
+                  />
+                </label>
+                {review && (
                   <button
                     type="button"
                     disabled={!item.name.trim()}
                     onClick={() => menu.generate([item])}
                   >
                     <Sparkles size={16} aria-hidden="true" />{' '}
-                    {item.image ? 'Refazer foto com IA' : 'Gerar foto com IA'}
+                    {item.image || item.pendingPhoto ? 'Refazer foto com IA' : 'Gerar foto com IA'}
+                  </button>
+                )}
+                {(item.pendingPhoto || item.image) && (
+                  <button type="button" onClick={() => menu.removePhoto(item.id)}>
+                    Retirar foto do produto
+                  </button>
+                )}
+              </div>
+              {item.imageError && <p role="alert">{item.imageError}</p>}
+              {review && item.pendingPhoto && !menu.job && (
+                <div className="gx-signup-menu__actions">
+                  <span>A foto escolhida aguarda envio.</span>
+                  <button type="button" onClick={() => menu.retryPhoto(item)}>
+                    Tentar enviar foto novamente
                   </button>
                   {item.image && (
                     <button
                       type="button"
-                      onClick={() => menu.edit(item.id, { imageId: null, image: null })}
+                      onClick={() =>
+                        menu.edit(item.id, { pendingPhoto: undefined, imageError: undefined })
+                      }
                     >
-                      Retirar foto do produto
+                      Manter foto anterior
                     </button>
                   )}
-                </>
+                </div>
+              )}
+              {review && !item.imageError && !item.image && !item.pendingPhoto && (
+                <span>Foto pendente</span>
               )}
             </div>
           ))}
@@ -264,8 +303,8 @@ export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; r
         </div>
         {review && menu.items.length > 0 && (
           <span className="gx-trial__hint">
-            A IA usa o nome e a descrição para criar uma foto ilustrativa do prato. Você também pode
-            continuar com produtos sem foto.
+            Você pode escolher uma foto do aparelho, gerar uma ilustração com IA pelo nome e pela
+            descrição do prato ou continuar sem foto.
           </span>
         )}
       </fieldset>
@@ -273,7 +312,11 @@ export function SignupMenuFields({ menu, review = false }: { menu: SignupMenu; r
         <div className="gx-signup-menu__progress">
           <span role="status">{menu.notice}</span>
           <button type="button" onClick={menu.stop}>
-            {menu.job === 'generating' ? 'Interromper geração' : 'Interromper leitura'}
+            {menu.job === 'uploading'
+              ? 'Interromper envio'
+              : menu.job === 'generating'
+                ? 'Interromper geração'
+                : 'Interromper leitura'}
           </button>
         </div>
       )}

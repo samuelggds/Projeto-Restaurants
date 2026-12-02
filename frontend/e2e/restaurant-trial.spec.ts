@@ -132,7 +132,7 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
   }
 });
 
-test('lê frente e verso e envia fotos geradas pelo nome e descrição de cada produto', async ({
+test('lê frente e verso, gera as fotos e permite trocar apenas a foto de um produto', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -206,6 +206,11 @@ test('lê frente e verso e envia fotos geradas pelo nome e descrição de cada p
       });
       return json({ image: product.image || image, imageId: product.imageId });
     }
+    if (endpoint.endsWith('/menu/upload-photo')) {
+      const body = req.postDataJSON();
+      expect(body).toEqual({ menuToken: session.menuToken, image: expect.stringMatching(/^data:image\/webp;base64,/) });
+      return json({ imageId: 'foto-manual-suco', image: body.image });
+    }
     if (endpoint.endsWith('/requests')) {
       const body = req.postDataJSON();
       expect(body).toMatchObject({
@@ -215,7 +220,7 @@ test('lê frente e verso e envia fotos geradas pelo nome e descrição de cada p
         whatsappNotifications: false,
       });
       expect(body.menuItems).toEqual(
-        [custom, drinks].map(({ image: _preview, ...product }) => product),
+        [custom, { ...drinks, imageId: 'foto-manual-suco' }].map(({ image: _preview, ...product }) => product),
       );
       return json(
         {
@@ -253,11 +258,17 @@ test('lê frente e verso e envia fotos geradas pelo nome e descrição de cada p
   const second = page.getByRole('group', { name: 'Produto 2', exact: true });
   await expect(second.getByText('Foto ilustrativa gerada por IA')).toBeVisible();
   await expect(second.getByRole('img')).toHaveAttribute('src', drinks.image);
+  await second.getByLabel('Trocar foto do produto').setInputFiles(
+    path.resolve('public/marketing-vitrines/cardapios/vitamina-acai.webp'),
+  );
+  await expect(second.getByRole('img')).toHaveAttribute('src', /^data:image\//);
+  await expect(second.getByText('Foto escolhida por você')).toBeVisible();
+  await expect(first.getByText('Foto ilustrativa gerada por IA')).toBeVisible();
   await first.getByRole('spinbutton', { name: 'Preço em reais' }).fill('27.50');
   await page.getByLabel('Crie sua senha').fill('Teste-Somente123!');
   await page.getByLabel(/Concordo com as condições do teste/).check();
   await page.getByRole('button', { name: 'Solicitar teste grátis' }).click();
   await expect(page.getByRole('heading', { name: 'Solicitação recebida' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Solicitar abertura do sistema' })).toHaveCount(0);
-  expect(requests).toEqual(['challenge', 'menu-session', 'menu-preview', 'menu-preview', 'menu-image', 'menu-image', 'requests']);
+  expect(requests).toEqual(['challenge', 'menu-session', 'menu-preview', 'menu-preview', 'menu-image', 'menu-image', 'upload-photo', 'requests']);
 });

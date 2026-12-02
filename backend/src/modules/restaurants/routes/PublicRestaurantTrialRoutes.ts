@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { distributedRateLimitOptions } from '../../../middlewares/security/PostgresRateLimitStore.js';
 import publicRestaurantTrialService, { trialActivationSchema } from '../services/PublicRestaurantTrialService.js';
 import { trialChallengeSchema, trialVerificationSchema, TrialSignupError } from '../services/trialSignupCredentials.js';
-import { generateTrialMenuImage, previewTrialMenu, trialGenerateSchema, trialPreviewSchema } from '../services/PublicTrialMenuService.js';
+import { generateTrialMenuImage, previewTrialMenu, trialGenerateSchema, trialPreviewSchema, trialUploadSchema, uploadTrialMenuPhoto } from '../services/PublicTrialMenuService.js';
 import { TrialMenuMediaError } from '../services/trialMenuMedia.js';
 import { MAX_SIGNUP_MENU_ITEMS } from '../services/trialSignupMenuStore.js';
 import { signupStatus, verifiedSignupEmail } from '../services/signupStatus.js';
@@ -35,6 +35,7 @@ router.use((_req, res, next) => {
 });
 const accessLimit = rateLimit({ ...distributedRateLimitOptions('restaurant-trials-ip'), ...limiterOptions, limit: 20 });
 const mediaLimit = rateLimit({ ...distributedRateLimitOptions('restaurant-trial-media-ip'), ...limiterOptions, limit: MAX_SIGNUP_MENU_ITEMS + 6 });
+const uploadLimit = rateLimit({ ...distributedRateLimitOptions('restaurant-trial-upload-ip'), ...limiterOptions, limit: MAX_SIGNUP_MENU_ITEMS * 2 });
 const verifyLimit = perEmailLimit('restaurant-trial-email-attempts', 8, true);
 
 router.post('/status', accessLimit, verifyLimit, async (req, res) => res.json(await signupStatus(verifiedSignupEmail(req.body))));
@@ -77,6 +78,12 @@ router.post('/menu-image', mediaLimit, async (req, res) => {
   const parsed = trialGenerateSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Confira o nome e a descrição do produto.' });
   return res.json(await generateTrialMenuImage(parsed.data));
+});
+
+router.post('/menu/upload-photo', uploadLimit, async (req, res) => {
+  const parsed = trialUploadSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Confira a foto do produto e a sessão do cadastro.' });
+  return res.json(await uploadTrialMenuPhoto(parsed.data));
 });
 
 router.post(['/requests', '/activate'], accessLimit, verifyLimit, async (req, res, next) => {
