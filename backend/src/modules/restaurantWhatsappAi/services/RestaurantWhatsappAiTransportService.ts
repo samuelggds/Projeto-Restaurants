@@ -1,3 +1,4 @@
+import { recordWhatsappInboxReply, pruneWhatsappInbox } from './RestaurantWhatsappAiInboxService.js';
 import { whatsappContactKey } from '../domain/restaurantWhatsappAiHandoffPolicy.js';
 import { lockWhatsappTransport, whatsappContactAllowsInbound } from './RestaurantWhatsappAiHandoffService.js';
 import { naturalCartEnabled, planNaturalCartBatch, type NaturalCartBatch } from '../domain/restaurantWhatsappAiNaturalCartPolicy.js';
@@ -64,6 +65,7 @@ function decode(restaurantId: number, row: QueueRow): Payload | null {
 async function claim(restaurantId: number) {
   return withTenantDbContext(restaurantId, async db => {
     await lockWhatsappTransport(db,restaurantId);
+    await pruneWhatsappInbox(db,restaurantId);
     await db.$executeRaw`UPDATE "RestaurantWhatsappAiTransport" SET "status"='DISCARDED',"payload"=NULL
       WHERE "restaurantId"=${restaurantId} AND "status"='PENDING' AND ("contactKey" IS NULL OR "createdAt"<CURRENT_TIMESTAMP-INTERVAL '5 minutes')`;
     await db.$executeRaw`UPDATE "RestaurantWhatsappAiTransport" SET "status"='UNCERTAIN',"leaseUntil"=NULL
@@ -130,7 +132,11 @@ export async function processRestaurantWhatsappAiTransport(restaurantId: number)
       const result = await interpretRestaurantWhatsappAiText(binding,envelope(batch.payload),undefined,undefined,batch.naturalBatch);
       if (result.status==='REPLY') {
         const { sendTenantEvolutionAiReply } = await import('../../../services/evolutionTenantWhatsapp.js');
-        status = await sendTenantEvolutionAiReply({restaurantId,...binding,jid:inbound.jid,message:result.body}) ? 'DONE' : 'DISCARDED';
+        const sent = await sendTenantEvolutionAiReply({restaurantId,...binding,jid:inbound.jid,message:result.body});
+        status = sent ? 'DONE' : 'DISCARDED';
+        if(sent) {
+          try { await recordWhatsappInboxReply(restaurantId,binding,inbound,result.body); } catch { /* Never replay a send for a history failure. */ }
+        }
       } else status='DONE';
     }
   } catch { status='UNCERTAIN'; }
