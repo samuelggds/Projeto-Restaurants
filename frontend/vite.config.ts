@@ -6,6 +6,15 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildCommercialHome, COMMERCIAL_HOME_FILE } from './src/config/commercialSeo';
 import { COMMERCIAL_SOLUTIONS } from './src/config/commercialSolutions';
+import { BLOG_ARTICLES, BLOG_PATH } from './src/config/commercialBlog';
+import {
+  BLOG_ANALYTICS_SCRIPT,
+  BLOG_ARTIFACT_DIRECTORY,
+  buildBlogAnalytics,
+  findBlogDocument,
+  renderBlogArticle,
+  renderBlogIndex,
+} from './src/config/commercialBlogHtml';
 import {
   COMMERCIAL_TRIAL_FILE,
   withCommercialAnalytics,
@@ -29,6 +38,13 @@ export default defineConfig({
           const pathname = (req.url || '/').split('?')[0];
           const solution = findCommercialSolution(pathname);
           if (solution) req.url = `/${SOLUTION_ARTIFACT_DIRECTORY}/${solution.slug}.html`;
+          const blog = findBlogDocument(pathname);
+          if (blog) req.url = `/${BLOG_ARTIFACT_DIRECTORY}/${blog}.html`;
+          else if (pathname.startsWith(BLOG_PATH + '/')) {
+            _res.statusCode = 404;
+            _res.end('Not found');
+            return;
+          }
           next();
         });
       },
@@ -45,6 +61,14 @@ export default defineConfig({
             renderCommercialSolution(solution),
           );
         }
+        const blogDir = resolve(dir, BLOG_ARTIFACT_DIRECTORY);
+        mkdirSync(blogDir, { recursive: true });
+        writeFileSync(resolve(blogDir, 'index.html'), renderBlogIndex());
+        for (const article of BLOG_ARTICLES) {
+          writeFileSync(resolve(blogDir, article.slug + '.html'), renderBlogArticle(article));
+        }
+        const analyticsSource = readFileSync(resolve(dir, 'commercial-analytics-v1.js'), 'utf8');
+        writeFileSync(resolve(dir, BLOG_ANALYTICS_SCRIPT), buildBlogAnalytics(analyticsSource));
         writeFileSync(resolve(dir, 'sitemap.xml'), buildCommercialSitemap());
       },
     },

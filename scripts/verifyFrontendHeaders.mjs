@@ -114,6 +114,22 @@ try {
     ['/solucoes/cardapio-digital', false],
     ['/solucoes/cardapio-digital/', false],
     ['/solucoes/unknown', false],
+    ['/recursos/blog', false],
+    ['/recursos/blog/', false],
+    ['/recursos/blog/como-criar-cardapio-digital-qr-code', false],
+    ['/recursos/blog/como-criar-cardapio-digital-qr-code/', false],
+    ['/recursos/blog/como-montar-delivery-proprio', false],
+    ['/recursos/blog/como-montar-delivery-proprio/', false],
+    ['/recursos/blog/como-automatizar-pedidos-whatsapp-ia', false],
+    ['/recursos/blog/como-automatizar-pedidos-whatsapp-ia/', false],
+    ['/recursos/blog/como-organizar-pedidos-pizzaria', false],
+    ['/recursos/blog/como-organizar-pedidos-pizzaria/', false],
+    ['/recursos/blog/como-gerenciar-hamburgueria', false],
+    ['/recursos/blog/como-gerenciar-hamburgueria/', false],
+    ['/recursos/blog/como-reduzir-erros-pedidos-restaurante', false],
+    ['/recursos/blog/como-reduzir-erros-pedidos-restaurante/', false],
+    ['/recursos/blog/unknown', false],
+    ['/recursos/blog/como-montar-delivery-proprio/admin', false],
     ['/restaurant-example', false],
     ['/kitchen', false],
     ['/assets/app.js', false],
@@ -149,7 +165,27 @@ try {
       const scriptSrc = directives.get('script-src') || '';
       const frameSrc = directives.get('frame-src') || '';
       const connectSrc = directives.get('connect-src') || '';
-      const commercial = ['/', '/ativar/restaurante', '/ativar/restaurante/', '/solucoes/cardapio-digital', '/solucoes/cardapio-digital/'].includes(path);
+      const commercial = [
+        '/',
+        '/ativar/restaurante',
+        '/ativar/restaurante/',
+        '/solucoes/cardapio-digital',
+        '/solucoes/cardapio-digital/',
+        '/recursos/blog',
+        '/recursos/blog/',
+        '/recursos/blog/como-criar-cardapio-digital-qr-code',
+        '/recursos/blog/como-criar-cardapio-digital-qr-code/',
+        '/recursos/blog/como-montar-delivery-proprio',
+        '/recursos/blog/como-montar-delivery-proprio/',
+        '/recursos/blog/como-automatizar-pedidos-whatsapp-ia',
+        '/recursos/blog/como-automatizar-pedidos-whatsapp-ia/',
+        '/recursos/blog/como-organizar-pedidos-pizzaria',
+        '/recursos/blog/como-organizar-pedidos-pizzaria/',
+        '/recursos/blog/como-gerenciar-hamburgueria',
+        '/recursos/blog/como-gerenciar-hamburgueria/',
+        '/recursos/blog/como-reduzir-erros-pedidos-restaurante',
+        '/recursos/blog/como-reduzir-erros-pedidos-restaurante/',
+      ].includes(path);
       assert.equal(scriptSrc.split(/\s+/u).includes('https://www.googletagmanager.com'), commercial, path);
       assert.equal(connectSrc.split(/\s+/u).includes('https://*.google-analytics.com'), commercial, path);
       assert.match(connectSrc, /https:\/\/api\.headers\.test/u, path);

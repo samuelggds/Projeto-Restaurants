@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { COMMERCIAL_HOME_TITLE } from '../../config/commercialSeo';
+import { BLOG_PATH } from '../../config/commercialBlog';
 import { renderHomeSolutionLinks } from '../../config/commercialSolutionHtml';
 import { approvedLandingMarkup } from './GastroNexaApprovedMarkup';
 import { ApprovedPage } from './GastroNexaApprovedPage.styles';
@@ -19,10 +20,15 @@ type MountTargets = { hero: Element; roles: Element; plans: Element; demo: Eleme
 // innerHTML when this object is replaced; recreating it after setMounts()
 // would detach the portal targets, including the live form and plan catalog.
 const stableApprovedMarkup = {
-  __html: approvedLandingMarkup.replace(
-    '<section class="bottom-cta"',
-    renderHomeSolutionLinks() + '<section class="bottom-cta"',
-  ),
+  __html: approvedLandingMarkup
+    .replace(
+      '<section class="bottom-cta"',
+      renderHomeSolutionLinks() + '<section class="bottom-cta"',
+    )
+    .replaceAll(
+      '<a href="#planos">Planos</a>',
+      `<a href="#planos">Planos</a><a href="${BLOG_PATH}">Blog</a>`,
+    ),
 };
 
 export default function GastroNexaLandingV2() {
