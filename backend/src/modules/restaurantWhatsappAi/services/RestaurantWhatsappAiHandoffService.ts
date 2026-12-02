@@ -24,7 +24,7 @@ function keyFor(restaurantId:number,phone:unknown){
   const normalized=normalizeHandoffPhone(phone);
   return normalized?whatsappContactKey(restaurantId,normalized+'@s.whatsapp.net'):null;
 }
-async function status(db:TenantDbClient,restaurantId:number,contactKey:string):Promise<ContactStatus>{
+export async function readWhatsappContactStatus(db:TenantDbClient,restaurantId:number,contactKey:string):Promise<ContactStatus>{
   const control=await readControl(db,restaurantId,contactKey);
   const [row]=await db.$queryRaw<Array<{manual:boolean;busy:boolean}>>`
     SELECT EXISTS(SELECT 1 FROM "RestaurantWhatsappAiConversation" WHERE "restaurantId"=${restaurantId}
@@ -32,7 +32,9 @@ async function status(db:TenantDbClient,restaurantId:number,contactKey:string):P
       (EXISTS(SELECT 1 FROM "RestaurantWhatsappAiConversation" WHERE "restaurantId"=${restaurantId}
         AND "contactKey"=${contactKey} AND "activeEventKey" IS NOT NULL)
       OR EXISTS(SELECT 1 FROM "RestaurantWhatsappAiTransport" WHERE "restaurantId"=${restaurantId}
-        AND ("contactKey"=${contactKey} OR "contactKey" IS NULL) AND "status"='PROCESSING')) AS busy`;
+        AND ("contactKey"=${contactKey} OR "contactKey" IS NULL) AND "status"='PROCESSING')
+      OR EXISTS(SELECT 1 FROM "RestaurantWhatsappAiInboxMessage" WHERE "restaurantId"=${restaurantId}
+        AND "contactKey"=${contactKey} AND "status"='PROCESSING' AND "createdAt">CURRENT_TIMESTAMP-INTERVAL '2 minutes')) AS busy`;
   return {mode:control?.mode==='MANUAL'||row?.manual?'MANUAL':'AI',busy:row?.busy===true};
 }
 export async function readWhatsappConversationMode(restaurantId:number,phone:unknown){
@@ -41,7 +43,7 @@ export async function readWhatsappConversationMode(restaurantId:number,phone:unk
   if(!restaurantWhatsappAiTransportEnabled(restaurantId))return {available:false} as const;
   return withTenantDbContext(restaurantId,async db=>{
     await lockWhatsappTransport(db,restaurantId);
-    return {available:true,...await status(db,restaurantId,key)} as const;
+    return {available:true,...await readWhatsappContactStatus(db,restaurantId,key)} as const;
   });
 }
 export async function setWhatsappConversationMode(input:{restaurantId:number;actorId:number;phone:unknown;mode:ConversationMode;expectedMode:ConversationMode}){
@@ -56,7 +58,7 @@ export async function setWhatsappConversationMode(input:{restaurantId:number;act
     // never revoked halfway through order creation or an external call.
     await db.$queryRaw`SELECT "conversationKey" FROM "RestaurantWhatsappAiConversation"
       WHERE "restaurantId"=${restaurantId} AND "contactKey"=${key} ORDER BY "conversationKey" FOR UPDATE`;
-    const current=await status(db,restaurantId,key);
+    const current=await readWhatsappContactStatus(db,restaurantId,key);
     if(current.mode!==expectedMode||current.busy)return {result:'CONFLICT',...current} as const;
     if(current.mode===mode)return {result:'OK',available:true,...current} as const;
     await db.$executeRaw`INSERT INTO "RestaurantWhatsappAiContactControl" ("restaurantId","contactKey","mode")
