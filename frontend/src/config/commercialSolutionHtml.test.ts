@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COMMERCIAL_SOLUTIONS } from './commercialSolutions';
+import { commercialBlogPaths } from './commercialBlog';
 import {
   buildCommercialSitemap,
   commercialSolutionPath,
@@ -50,6 +51,7 @@ describe('commercial solutions', () => {
       ...COMMERCIAL_SOLUTIONS.map(
         (solution) => 'https://www.gastronexa.com.br' + commercialSolutionPath(solution.slug),
       ),
+      ...commercialBlogPaths().map((path) => 'https://www.gastronexa.com.br' + path),
     ]);
     const home = parse(renderHomeSolutionLinks());
     for (const solution of COMMERCIAL_SOLUTIONS) {

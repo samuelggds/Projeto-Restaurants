@@ -1,4 +1,5 @@
 import { COMMERCIAL_HOME_URL } from './commercialSeo';
+import { BLOG_PATH, commercialBlogPaths } from './commercialBlog';
 import { COMMERCIAL_ANALYTICS_HEAD } from './commercialAnalyticsHtml';
 import { COMMERCIAL_SOLUTIONS, type CommercialSolution } from './commercialSolutions';
 import { RESTAURANT_TRIAL_PATH } from '../pages/Marketing/marketingPaths';
@@ -55,6 +56,7 @@ export function buildCommercialSitemap() {
     ...COMMERCIAL_SOLUTIONS.map((solution) =>
       new URL(commercialSolutionPath(solution.slug), COMMERCIAL_HOME_URL).href,
     ),
+    ...commercialBlogPaths().map((path) => new URL(path, COMMERCIAL_HOME_URL).href),
   ];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -99,7 +101,7 @@ export function renderCommercialSolution(solution: CommercialSolution) {
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="/"><img src="/gastronexa-logo.svg" width="44" height="39" alt=""><span>Gastro<b>Nexa</b></span></a>
-      <nav aria-label="Navegação principal"><a href="/#solucoes">Soluções</a><a href="/#planos">Planos</a></nav>
+      <nav aria-label="Navegação principal"><a href="/#solucoes">Soluções</a><a href="${BLOG_PATH}">Blog</a><a href="/#planos">Planos</a></nav>
       <a class="button dark" href="${RESTAURANT_TRIAL_PATH}">Solicitar teste grátis</a>
     </div>
   </header>
