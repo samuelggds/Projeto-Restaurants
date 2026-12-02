@@ -1,11 +1,25 @@
 /// <reference types="vitest" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildCommercialHome, COMMERCIAL_HOME_FILE } from './src/config/commercialSeo';
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'gastronexa-commercial-seo',
+      apply: 'build',
+      writeBundle({ dir }) {
+        if (!dir) throw new Error('Commercial SEO requires a build output directory');
+        const appHtml = readFileSync(resolve(dir, 'index.html'), 'utf8');
+        writeFileSync(resolve(dir, COMMERCIAL_HOME_FILE), buildCommercialHome(appHtml));
+      },
+    },
+  ],
   resolve: {
     alias: {
       'react-toastify': '/src/components/AppNotice/reactToastifyCompat.ts',
