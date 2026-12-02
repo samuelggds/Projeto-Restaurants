@@ -1,3 +1,4 @@
+import { inboxBindingKey, whatsappInboxEnabled } from '../modules/restaurantWhatsappAi/domain/restaurantWhatsappAiInboxPolicy.js';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import prisma from '../config/prisma.js';
 import {
@@ -676,6 +677,23 @@ export async function sendTenantEvolutionTextMessage(input: {
   return { sent: true, provider: 'evolution' } as const;
 }
 
+/** Manual inbox transport, after a durable dispatch claim. */
+export async function sendTenantEvolutionInboxText(input: {
+  restaurantId:number; connectionKey:string; jid:string; messageKey:string; message:string;
+}){
+  if(!whatsappInboxEnabled(input.restaurantId)||!/^55[1-9]\d{9,10}@s\.whatsapp\.net$/u.test(input.jid)||
+    !input.message.trim()||Buffer.byteLength(input.message,'utf8')>2000)return false;
+  const { authorizeWhatsappInboxDispatch }=await import('../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiInboxService.js');
+  if(!await authorizeWhatsappInboxDispatch(input.restaurantId,input.connectionKey,input.jid,input.messageKey))return false;
+  const row=await readConnectionByRestaurant(input.restaurantId);
+  if(!row||row.restaurantId!==input.restaurantId||row.provider!=='EVOLUTION'||row.status!=='CONNECTED'||
+    inboxBindingKey(row.externalInstanceId,row.webhookSecretHash)!==input.connectionKey)return false;
+  await evolutionRequest(`/message/sendText/${encodeURIComponent(row.externalInstanceId)}`,{
+    method:'POST',apiKey:instanceToken(row),body:{number:input.jid.split('@')[0],text:input.message,linkPreview:false},
+  });
+  return true;
+}
+
 /** Strict AI transport: never fall back to another instance/provider. */
 export async function sendTenantEvolutionAiReply(input: {
   restaurantId: number; instanceName: string; webhookToken: string; jid: string; message: string;
@@ -840,6 +858,10 @@ export async function processTenantEvolutionInbound(
 
   const { restaurantWhatsappAiTransportEnabled } = await import('../modules/restaurantWhatsappAi/domain/restaurantWhatsappAiTransportPolicy.js');
   if (restaurantWhatsappAiTransportEnabled(row.restaurantId)) {
+    if(whatsappInboxEnabled(row.restaurantId)&&row.status==='CONNECTED'){
+      const { recordWhatsappInboxInbound }=await import('../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiInboxService.js');
+      try { await recordWhatsappInboxInbound(row.restaurantId,{instanceName,webhookToken},body); } catch { /* Never log message content. */ }
+    }
     const { queueRestaurantWhatsappAiInbound } = await import('../modules/restaurantWhatsappAi/services/RestaurantWhatsappAiTransportService.js');
     const queued = await queueRestaurantWhatsappAiInbound(row.restaurantId, { instanceName, webhookToken }, body);
     // Do not fall back to an automatic greeting when the AI is disabled or the event is rejected.
