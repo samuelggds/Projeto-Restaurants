@@ -19,7 +19,7 @@ export default defineConfig({
     react(),
     {
       name: 'gastronexa-commercial-seo',
-      apply: 'build',
+      // Preview uses the serve command; the writeBundle hook still runs only during build.
       configurePreviewServer(server) {
         server.middlewares.use((req, _res, next) => {
           const pathname = (req.url || '/').split('?')[0];
