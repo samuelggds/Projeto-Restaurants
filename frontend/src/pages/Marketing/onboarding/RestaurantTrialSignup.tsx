@@ -145,7 +145,7 @@ export default function RestaurantTrialSignup() {
 
   function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!category || !plan || registration !== 'enabled' || pending.current) return;
+    if (!category || !plan || registration !== 'enabled' || pending.current || menu.job) return;
     const form = event.currentTarget;
     const values = new FormData(form);
     const read = (key: string) => String(values.get(key) || '').trim();
@@ -238,9 +238,11 @@ export default function RestaurantTrialSignup() {
         setError(
           trialRequestError(
             err,
-            menu.session
-              ? 'Confira os dados e tente enviar novamente.'
-              : 'Não foi possível confirmar o código ou o cadastro. Tente novamente.',
+            err instanceof Error && !isAxiosError(err)
+              ? err.message
+              : menu.session
+                ? 'Confira os dados e tente enviar novamente.'
+                : 'Não foi possível confirmar o código ou o cadastro. Tente novamente.',
           ),
         );
       }
@@ -588,7 +590,11 @@ export default function RestaurantTrialSignup() {
                     {error}
                   </p>
                 )}
-                <button className="gx-trial__primary" type="submit" disabled={busy || !plan}>
+                <button
+                  className="gx-trial__primary"
+                  type="submit"
+                  disabled={busy || !plan || Boolean(menu.job)}
+                >
                   {busy
                     ? 'Aguarde…'
                     : menu.session

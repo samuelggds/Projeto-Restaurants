@@ -8,6 +8,9 @@ vi.mock('../../../Services/api', () => ({
   default: { defaults: { baseURL: 'https://api.example.test', timeout: 15000 } },
 }));
 vi.mock('../../../utils/persistentImage', () => ({
+  createPersistentImageDataUrl: vi.fn(
+    async (file: File) => 'data:image/webp;base64,' + btoa(file.name),
+  ),
   createMenuReadingImage: vi.fn(
     async (file: File) => 'data:image/webp;base64,' + btoa(file.name.replace(/^copia-/, '')),
   ),
@@ -86,6 +89,16 @@ describe('solicitação de teste grátis do restaurante', () => {
     Object.defineProperty(input, 'files', {
       configurable: true,
       value: names.map((name) => new File(['imagem'], name, { type })),
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  function selectProductPhoto(name: string) {
+    const input = container.querySelector<HTMLInputElement>(
+      '[role="group"][aria-label="Produto 1"] input[type="file"]',
+    )!;
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: [new File(['imagem'], name, { type: 'image/jpeg' })],
     });
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }
@@ -503,6 +516,92 @@ describe('solicitação de teste grátis do restaurante', () => {
     expect(JSON.stringify(activation)).not.toContain('data:image');
     expect(activation).not.toHaveProperty('code');
     expect(container.textContent).toContain('Solicitação recebida');
+  });
+
+  it('mostra a foto do produto digitado antes do código e envia apenas o identificador no cadastro', async () => {
+    await render();
+    await act(async () => button('Digitar meus produtos').click());
+    await act(async () => {
+      fill('itemName-0', 'Cuscuz com ovo');
+      fill('itemDescription-0', 'Porção individual');
+      fill('itemPrice-0', '15');
+      selectProductPhoto('cuscuz.jpg');
+    });
+    const image = 'data:image/webp;base64,' + btoa('cuscuz.jpg');
+    expect(container.querySelector('.gx-signup-menu__product img')?.getAttribute('src')).toBe(
+      image,
+    );
+    expect(post).not.toHaveBeenCalled();
+
+    await startChallenge();
+    expect(post.mock.calls.map(([url]) => url)).toEqual(['/restaurant-trials/challenge']);
+    post
+      .mockResolvedValueOnce(session())
+      .mockResolvedValueOnce({ data: { imageId: 'foto-do-dono', image } });
+    fill('code', '123456');
+    await act(async () => submit());
+    await waitForMenuIdle();
+    expect(post).toHaveBeenCalledWith(
+      '/restaurant-trials/menu/upload-photo',
+      { menuToken: session().data.menuToken, image },
+      expect.objectContaining({ withCredentials: false }),
+    );
+
+    await act(async () => activateReviewed());
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      '/restaurant-trials/challenge',
+      '/restaurant-trials/menu-session',
+      '/restaurant-trials/menu/upload-photo',
+      '/restaurant-trials/requests',
+    ]);
+    const { menuItems } = post.mock.lastCall![1] as { menuItems: unknown[] };
+    expect(menuItems).toEqual([
+      {
+        name: 'Cuscuz com ovo',
+        description: 'Porção individual',
+        category: 'Cardápio',
+        price: 15,
+        imageId: 'foto-do-dono',
+      },
+    ]);
+  });
+
+  it('usa uma foto manual após falha da IA e preserva a escolha para repetir um envio interrompido', async () => {
+    const item = { name: 'Tapioca', description: 'Com queijo', category: 'Lanches', price: 12 };
+    await render();
+    await act(async () => selectPhoto());
+    await startChallenge();
+    post
+      .mockResolvedValueOnce(session())
+      .mockResolvedValueOnce({ data: { items: [item] } })
+      .mockRejectedValueOnce({
+        isAxiosError: true,
+        response: { status: 429, data: { error: 'Limite de fotos atingido.' } },
+      });
+    fill('code', '123456');
+    await act(async () => submit());
+    await waitForMenuIdle();
+    expect(container.textContent).toContain('Limite de fotos atingido.');
+
+    post.mockRejectedValueOnce(new Error('Sem conexão'));
+    await act(async () => selectProductPhoto('tapioca.jpg'));
+    await act(async () => activateReviewed());
+    expect(post.mock.calls.some(([url]) => url.endsWith('/requests'))).toBe(false);
+    const image = 'data:image/webp;base64,' + btoa('tapioca.jpg');
+    post.mockResolvedValueOnce({ data: { imageId: 'tapioca-manual', image } });
+    await act(async () => button('Tentar enviar foto novamente').click());
+    await waitForMenuIdle();
+    expect(container.textContent).not.toContain('Limite de fotos atingido.');
+    await act(async () => submit());
+    expect(post).toHaveBeenLastCalledWith(
+      '/restaurant-trials/requests',
+      expect.objectContaining({
+        menuItems: [{ ...item, imageId: 'tapioca-manual' }],
+      }),
+      expect.anything(),
+    );
+    expect(post.mock.calls.filter(([url]) => url.endsWith('/menu-image'))).toHaveLength(1);
+    expect(post.mock.calls.filter(([url]) => url.endsWith('/upload-photo'))).toHaveLength(2);
   });
 
   it('permite digitar um produto sem foto, interromper a geração e prosseguir com os dados revisados', async () => {
