@@ -8,6 +8,11 @@ import {
   DEFAULT_BROWSER_TITLE,
   RESTAURANT_BROWSER_BRANDING_UPDATED_EVENT,
 } from '../../config/browserBranding';
+import {
+  COMMERCIAL_HOME_TITLE,
+  isCommercialHome,
+  syncCommercialHomeSeo,
+} from '../../config/commercialSeo';
 import { normalizeRestaurantCategory } from '../../config/restaurantCategory';
 import { mapLoginBranding } from '../../pages/Login/domain/loginBranding';
 import { isMarketingPath } from '../../pages/Marketing/marketingPaths';
@@ -73,9 +78,7 @@ function readSessionUser(): RestaurantIdentitySource {
   }
 }
 
-function readStoredRestaurantIdentity(
-  authUser: RestaurantIdentitySource,
-): StoredRestaurantIdentity {
+function readStoredRestaurantIdentity(authUser: RestaurantIdentitySource): StoredRestaurantIdentity {
   const user = authUser || readSessionUser() || {};
   const restaurant = user.restaurant && typeof user.restaurant === 'object' ? user.restaurant : {};
 
@@ -127,14 +130,20 @@ function restaurantReferenceFromLocation(pathname: string, search: string) {
   return { slug: '', id: explicitId };
 }
 
-function applyMarketingBrowserBranding(_pathname: string) {
-  document.title = 'GastroNexa | Gestão completa para restaurantes';
+function applyMarketingBrowserBranding(pathname: string) {
+  document.title = isCommercialHome(pathname, window.location.hostname)
+    ? COMMERCIAL_HOME_TITLE
+    : 'GastroNexa | Gestão completa para restaurantes';
   applyPlatformBrowserFavicon(document);
 }
 
 export default function BrowserTabBranding() {
   const location = useLocation();
   const { user, isLoading: isAuthLoading } = useAuth();
+
+  useEffect(() => {
+    syncCommercialHomeSeo(document, location.pathname, window.location.hostname);
+  }, [location.pathname]);
 
   useEffect(() => {
     if (isAuthLoading) return undefined;
