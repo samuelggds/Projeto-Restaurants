@@ -1,10 +1,17 @@
 /// <reference types="vitest" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildCommercialHome, COMMERCIAL_HOME_FILE } from './src/config/commercialSeo';
+import { COMMERCIAL_SOLUTIONS } from './src/config/commercialSolutions';
+import {
+  buildCommercialSitemap,
+  findCommercialSolution,
+  renderCommercialSolution,
+  SOLUTION_ARTIFACT_DIRECTORY,
+} from './src/config/commercialSolutionHtml';
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -12,11 +19,28 @@ export default defineConfig({
     react(),
     {
       name: 'gastronexa-commercial-seo',
-      apply: 'build',
+      // Preview uses the serve command; the writeBundle hook still runs only during build.
+      configurePreviewServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          const pathname = (req.url || '/').split('?')[0];
+          const solution = findCommercialSolution(pathname);
+          if (solution) req.url = `/${SOLUTION_ARTIFACT_DIRECTORY}/${solution.slug}.html`;
+          next();
+        });
+      },
       writeBundle({ dir }) {
         if (!dir) throw new Error('Commercial SEO requires a build output directory');
         const appHtml = readFileSync(resolve(dir, 'index.html'), 'utf8');
         writeFileSync(resolve(dir, COMMERCIAL_HOME_FILE), buildCommercialHome(appHtml));
+        const solutionsDir = resolve(dir, SOLUTION_ARTIFACT_DIRECTORY);
+        mkdirSync(solutionsDir, { recursive: true });
+        for (const solution of COMMERCIAL_SOLUTIONS) {
+          writeFileSync(
+            resolve(solutionsDir, solution.slug + '.html'),
+            renderCommercialSolution(solution),
+          );
+        }
+        writeFileSync(resolve(dir, 'sitemap.xml'), buildCommercialSitemap());
       },
     },
   ],
