@@ -20,3 +20,14 @@ test('bounded previews hide sensitive fields, ciphertext strings and audio conte
   assert.equal(validateInboxManualText(' '),null);
   assert.equal(validateInboxManualText('á'.repeat(1001)),null);
 });
+
+test('manual replies reject control characters while preserving ordinary whitespace',()=>{
+  for(let code=0;code<32;code++){
+    const character=String.fromCharCode(code);
+    const text='Olá'+character+'cliente';
+    if(code===9||code===10||code===13)assert.equal(validateInboxManualText(text),text);
+    else assert.equal(validateInboxManualText(text),null,'control character '+code);
+  }
+  assert.equal(validateInboxManualText('Olá'+String.fromCharCode(127)+'cliente'),null);
+  assert.equal(validateInboxManualText('Olá, cliente! 😊'),'Olá, cliente! 😊');
+});

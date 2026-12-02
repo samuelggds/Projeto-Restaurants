@@ -23,5 +23,8 @@ export function inboxPreview(text:unknown,kind:'TEXT'|'AUDIO'='TEXT'){
 }
 export function validateInboxManualText(value:unknown){
   return typeof value==='string'&&value.trim().length>0&&Buffer.byteLength(value.trim(),'utf8')<=2000&&
-    !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(value)?value.trim():null;
+    !Array.from(value).some(character=>{
+      const code=character.charCodeAt(0);
+      return (code<32&&code!==9&&code!==10&&code!==13)||code===127;
+    })?value.trim():null;
 }
