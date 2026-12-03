@@ -9,7 +9,10 @@ test('o cadastro mostra dados e fotos no cardápio oficial, com carrossel e nave
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.route('**/*', async (route) => {
     const request = route.request();
-    const endpoint = new URL(request.url()).pathname;
+    const { pathname: endpoint, hostname } = new URL(request.url());
+    if (hostname === 'fonts.googleapis.com' || hostname === 'fonts.gstatic.com') {
+      return route.abort();
+    }
     if (request.isNavigationRequest() && endpoint === '/ativar/restaurante') {
       const response = await route.fetch();
       return route.fulfill({
