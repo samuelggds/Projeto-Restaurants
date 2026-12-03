@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import axios from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RestaurantTrialSignup from './RestaurantTrialSignup';
-import type { SignupPreviewFrame } from './signupPreviewFrame';
+import { menuPreviewChanged, menuPreviewReady, menuPreviewRendered } from './signupPreviewFrame';
 import { createPersistentImageDataUrl } from '../../../utils/persistentImage';
 
 vi.mock('../../../Services/api', () => ({
@@ -148,13 +148,30 @@ describe('solicitação de teste grátis do restaurante', () => {
       chooseStorefrontPhoto('banner-1', 'forno.jpg');
     });
     expect(post).not.toHaveBeenCalled();
-    const frame = container.querySelector<SignupPreviewFrame>('#gx-signup-preview iframe')!;
-    expect(frame.menuPreview).toMatchObject({
+    const frame = container.querySelector<HTMLIFrameElement>('#gx-signup-preview iframe')!;
+    const target = frame.contentWindow!;
+    const publish = vi.spyOn(target, 'postMessage').mockImplementation(() => undefined);
+    const receive = (data: unknown, origin = window.location.origin) =>
+      window.dispatchEvent(new MessageEvent('message', { data, origin, source: target }));
+    receive(menuPreviewReady, 'https://other.example.test');
+    expect(publish).not.toHaveBeenCalled();
+    receive(menuPreviewReady);
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({ type: menuPreviewChanged, revision: expect.any(Number) }),
+      window.location.origin,
+    );
+    const update = publish.mock.calls.at(-1)![0];
+    expect(update.menu).toMatchObject({
       name: 'North Pizza',
       cover: 'data:image/webp;base64,' + btoa('capa.jpg'),
       logo: 'data:image/webp;base64,' + btoa('perfil.jpg'),
       banners: expect.arrayContaining([expect.objectContaining({ title: 'Noite de pizza' })]),
     });
+    receive({ type: menuPreviewRendered, revision: update.revision - 1 });
+    expect(frame.dataset.previewReady).toBeUndefined();
+    receive({ type: menuPreviewRendered, revision: update.revision });
+    expect(frame.dataset.previewReady).toBe('true');
+    publish.mockRestore();
     post.mockImplementation(async (url, body) => {
       if (url.endsWith('/challenge')) return { data: { challenge: 'c', expiresInMinutes: 10 } };
       if (url.endsWith('/menu-session')) return session();

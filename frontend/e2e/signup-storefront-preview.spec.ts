@@ -52,6 +52,7 @@ test('o cadastro mostra dados e fotos no cardápio oficial, com carrossel e nave
   await page.getByLabel('Tipo de restaurante').selectOption('PIZZARIA');
   const iframe = page.locator('iframe[title="Prévia do cardápio"]');
   const preview = iframe.contentFrame();
+  await expect(iframe).toHaveAttribute('data-preview-ready', 'true');
   await expect(
     preview.getByRole('heading', { name: 'Pizzaria do Farol', exact: true }),
   ).toBeVisible();
@@ -122,17 +123,29 @@ test('o cadastro mostra dados e fotos no cardápio oficial, com carrossel e nave
   await page.getByRole('link', { name: 'Ver prévia do meu cardápio' }).click();
   await expect(iframe).toHaveAttribute('sandbox', 'allow-same-origin allow-scripts');
   await expect(iframe).toHaveAttribute('src', '/vitrine-demo.html?view=cadastro');
-  await expect(
-    preview.getByRole('heading', { name: 'Pizzaria do Farol', exact: true }),
-  ).toBeVisible();
-  await expect(preview.getByAltText('Capa do restaurante Pizzaria do Farol')).toHaveAttribute(
-    'src',
-    /^data:image\//,
-  );
-  await expect(preview.getByAltText('Pizza do Farol', { exact: true }).first()).toHaveAttribute(
-    'src',
-    /^data:image\//,
-  );
+  // The new mobile frame has its own document and React root. Wait for the
+  // current draft to be rendered before accessing its DOM, then inspect that
+  // actual document from the parent instead of injecting into a new frame.
+  await expect(iframe).toHaveAttribute('data-preview-ready', 'true');
+  const mobileContent = await page.evaluate(() => {
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[title="Prévia do cardápio"]');
+    const doc = frame?.contentDocument;
+    const heading = Array.from(doc?.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]') ?? []).find(
+      (element) => element.textContent?.trim() === 'Pizzaria do Farol',
+    );
+    const rect = heading?.getBoundingClientRect();
+    const style = heading && doc?.defaultView?.getComputedStyle(heading);
+    const visible = !!rect && rect.width > 0 && rect.height > 0 && !!style &&
+      style.display !== 'none' && style.visibility === 'visible';
+    return {
+      headingVisible: visible,
+      cover: doc?.querySelector('img[alt="Capa do restaurante Pizzaria do Farol"]')?.getAttribute('src'),
+      product: doc?.querySelector('img[alt="Pizza do Farol"]')?.getAttribute('src'),
+    };
+  });
+  expect(mobileContent.headingVisible).toBe(true);
+  expect(mobileContent.cover).toMatch(/^data:image\//);
+  expect(mobileContent.product).toMatch(/^data:image\//);
   const mobile = await geometry();
   expect(mobile.width).toBeLessThanOrEqual(390);
   expect(mobile.gap).toBeLessThan(2);

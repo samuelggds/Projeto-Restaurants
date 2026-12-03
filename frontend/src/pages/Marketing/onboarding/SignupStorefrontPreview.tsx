@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef } from 'react';
 import {
   menuPreviewChanged,
-  type SignupPreviewFrame,
+  menuPreviewReady,
+  menuPreviewRendered,
+  type SignupPreviewUpdate,
   type SignupStorefrontPreviewProps,
 } from './signupPreviewFrame';
 import './SignupStorefrontPreview.css';
@@ -14,31 +16,65 @@ export function SignupStorefrontPreview({
   banners,
   products,
 }: SignupStorefrontPreviewProps) {
-  const embed = useRef<SignupPreviewFrame>(null);
+  const embed = useRef<HTMLIFrameElement>(null);
+  const latest = useRef<SignupPreviewUpdate | null>(null);
+  const revision = useRef(0);
+
+  function publish() {
+    if (latest.current) {
+      embed.current?.contentWindow?.postMessage(latest.current, window.location.origin);
+    }
+  }
+
+  useLayoutEffect(() => {
+    function receive(event: MessageEvent) {
+      const frame = embed.current;
+      if (!frame || event.source !== frame.contentWindow || event.origin !== window.location.origin) {
+        return;
+      }
+      if (event.data === menuPreviewReady) {
+        delete frame.dataset.previewReady;
+        publish();
+      } else if (
+        event.data?.type === menuPreviewRendered &&
+        event.data.revision === latest.current?.revision
+      ) {
+        frame.dataset.previewReady = 'true';
+      }
+    }
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, []);
+
   useLayoutEffect(() => {
     const frame = embed.current;
     if (!frame) return;
-    frame.menuPreview = {
-      name,
-      category,
-      cover,
-      logo,
-      banners: banners.map(({ id, title, highlight, description, image }) => ({
-        id,
-        title,
-        highlight,
-        description,
-        image,
-      })),
-      products: products.map(({ name, description, category, price, pendingPhoto, image }) => ({
+    delete frame.dataset.previewReady;
+    latest.current = {
+      type: menuPreviewChanged,
+      revision: ++revision.current,
+      menu: {
         name,
-        description,
         category,
-        price,
-        image: pendingPhoto || image,
-      })),
+        cover,
+        logo,
+        banners: banners.map(({ id, title, highlight, description, image }) => ({
+          id,
+          title,
+          highlight,
+          description,
+          image,
+        })),
+        products: products.map(({ name, description, category, price, pendingPhoto, image }) => ({
+          name,
+          description,
+          category,
+          price,
+          image: pendingPhoto || image,
+        })),
+      },
     };
-    frame.contentWindow?.postMessage(menuPreviewChanged, window.location.origin);
+    publish();
   }, [name, category, cover, logo, banners, products]);
   function scrollPreview(selector?: string) {
     const frame = embed.current?.contentDocument;
@@ -55,6 +91,7 @@ export function SignupStorefrontPreview({
       <h2>Prévia do cardápio</h2>
       <iframe
         ref={embed}
+        onLoad={publish}
         title="Prévia do cardápio"
         sandbox="allow-same-origin allow-scripts"
         referrerPolicy="no-referrer"
