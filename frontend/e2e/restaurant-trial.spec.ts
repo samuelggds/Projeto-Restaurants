@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
+import { isSignupApiRoute } from './helpers/signupApiRoute';
 
 test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a aprovação', async ({
   page,
@@ -8,7 +9,7 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
   const email = 'proprietaria@example.test';
   let status: 'PENDING' | 'APPROVED' = 'PENDING';
   const requests: string[] = [];
-  await page.route('**/*', async (route) => {
+  await page.route(isSignupApiRoute, async (route) => {
     const req = route.request();
     if (!['xhr', 'fetch'].includes(req.resourceType())) return route.fallback();
     const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
@@ -108,7 +109,7 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
 
   const otherDevice = await browser.newContext();
   try {
-    await otherDevice.route('**/*', async (route) => {
+    await otherDevice.route(isSignupApiRoute, async (route) => {
       const req = route.request();
       if (!['xhr', 'fetch'].includes(req.resourceType())) return route.continue();
       const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
@@ -165,7 +166,11 @@ test('lê frente e verso, gera as fotos e permite trocar apenas a foto de um pro
   };
   let frontPhoto: string | undefined;
   const requests: string[] = [];
-  await page.route('**/*', async (route) => {
+  await page.route(
+    (url) => ['fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.hostname),
+    (route) => route.abort(),
+  );
+  await page.route(isSignupApiRoute, async (route) => {
     const req = route.request();
     if (!['xhr', 'fetch'].includes(req.resourceType())) return route.continue();
     const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
@@ -239,6 +244,7 @@ test('lê frente e verso, gera as fotos e permite trocar apenas a foto de um pro
   await page.goto('/ativar/restaurante?modelo=pizzaria');
   await page.getByLabel('Nome do restaurante').fill('Brasa');
   await page.getByLabel('Tipo de restaurante').selectOption('HAMBURGUERIA');
+  await expect(page.getByLabel('Tipo de restaurante')).toHaveValue('HAMBURGUERIA');
   await page.getByLabel('Nome do proprietário').fill('Ana Silva');
   await page.getByLabel('E-mail de acesso').fill(email);
   await page.getByLabel('WhatsApp com DDD').fill('85999990000');

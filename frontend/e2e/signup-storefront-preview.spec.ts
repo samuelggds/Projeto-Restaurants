@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
+import { isSignupApiRoute } from './helpers/signupApiRoute';
 
 test('o cadastro mostra dados e fotos no cardápio oficial, com carrossel e navegação fixa na prévia', async ({
   page,
@@ -7,13 +8,20 @@ test('o cadastro mostra dados e fotos no cardápio oficial, com carrossel e nave
   test.slow();
   const writes: string[] = [];
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.route('**/*', async (route) => {
-    const request = route.request();
-    const { pathname: endpoint, hostname } = new URL(request.url());
-    if (hostname === 'fonts.googleapis.com' || hostname === 'fonts.gstatic.com') {
-      return route.abort();
+  // Observe writes independently of routing, including unexpected endpoints.
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && ['xhr', 'fetch'].includes(request.resourceType())) {
+      writes.push(new URL(request.url()).pathname);
     }
-    if (request.isNavigationRequest() && endpoint === '/ativar/restaurante') {
+  });
+  await page.route(
+    (url) => ['fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.hostname),
+    (route) => route.abort(),
+  );
+  await page.route(
+    (url) => url.pathname === '/ativar/restaurante',
+    async (route) => {
+      if (!route.request().isNavigationRequest()) return route.fallback();
       const response = await route.fetch();
       return route.fulfill({
         response,
@@ -22,9 +30,12 @@ test('o cadastro mostra dados e fotos no cardápio oficial, com carrossel e nave
           'content-security-policy': "frame-src 'self'; frame-ancestors 'none'",
         },
       });
-    }
+    },
+  );
+  await page.route(isSignupApiRoute, async (route) => {
+    const request = route.request();
+    const { pathname: endpoint } = new URL(request.url());
     if (!['xhr', 'fetch'].includes(request.resourceType())) return route.fallback();
-    if (request.method() === 'POST') writes.push(endpoint);
     if (endpoint.endsWith('/restaurant-trials/availability')) {
       return route.fulfill({ json: { available: true, manualApproval: true } });
     }
@@ -79,28 +90,35 @@ test('o cadastro mostra dados e fotos no cardápio oficial, com carrossel e nave
     .getByRole('group', { name: 'Seções da prévia' })
     .getByRole('button', { name: 'Produtos' })
     .click();
+  // Read each viewport atomically from the parent. Avoid repeated locator
+  // polling/injected-script calls against a sandboxed frame during resize.
   const geometry = () =>
-    iframe.evaluate((element: HTMLIFrameElement) => {
-      const doc = element.contentDocument!;
-      const nav = doc.querySelector('nav[aria-label="Navegação principal"]')!;
+    page.evaluate(() => {
+      const element = document.querySelector<HTMLIFrameElement>('iframe[title="Prévia do cardápio"]');
+      const doc = element?.contentDocument;
+      const nav = doc?.querySelector('nav[aria-label="Navegação principal"]');
+      if (!doc?.defaultView || !nav) throw new Error('Prévia ou navegação indisponível');
       return {
         gap: Math.abs(doc.documentElement.clientHeight - nav.getBoundingClientRect().bottom),
-        y: doc.defaultView!.scrollY,
-        width: doc.defaultView!.innerWidth,
+        y: doc.defaultView.scrollY,
+        width: doc.defaultView.innerWidth,
       };
     });
-  expect((await geometry()).y).toBeGreaterThan(0);
-  expect((await geometry()).width).toBeGreaterThan(370);
-  expect((await geometry()).gap).toBeLessThan(2);
+  const desktopProducts = await geometry();
+  expect(desktopProducts.y).toBeGreaterThan(0);
+  expect(desktopProducts.width).toBeGreaterThan(370);
+  expect(desktopProducts.gap).toBeLessThan(2);
   await page
     .getByRole('group', { name: 'Seções da prévia' })
     .getByRole('button', { name: 'Topo' })
     .click();
-  expect((await geometry()).y).toBe(0);
-  expect((await geometry()).gap).toBeLessThan(2);
+  const desktopTop = await geometry();
+  expect(desktopTop.y).toBe(0);
+  expect(desktopTop.gap).toBeLessThan(2);
   await page.setViewportSize({ width: 390, height: 844 });
-  expect((await geometry()).width).toBeLessThanOrEqual(390);
-  expect((await geometry()).gap).toBeLessThan(2);
+  const mobile = await geometry();
+  expect(mobile.width).toBeLessThanOrEqual(390);
+  expect(mobile.gap).toBeLessThan(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
