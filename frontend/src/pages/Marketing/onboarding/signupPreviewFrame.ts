@@ -22,7 +22,33 @@ export type SignupStorefrontPreviewProps = {
   }>;
 };
 
-// Both documents are same-origin. Keep the current menu on the embedding element
-// so a slow or reloaded frame can read it without copying photos into messages.
-export type SignupPreviewFrame = HTMLIFrameElement & { menuPreview?: SignupStorefrontPreviewProps };
+// Explicit same-origin handshake. Structured cloning keeps the preview data
+// in the receiving document's realm, even when the iframe is recreated.
+export const menuPreviewReady = 'gx:menu-preview-ready';
 export const menuPreviewChanged = 'gx:menu-preview-changed';
+export const menuPreviewRendered = 'gx:menu-preview-rendered';
+
+export type SignupPreviewUpdate = {
+  type: typeof menuPreviewChanged;
+  revision: number;
+  menu: SignupStorefrontPreviewProps;
+};
+
+export function isSignupPreviewUpdate(value: unknown): value is SignupPreviewUpdate {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Partial<SignupPreviewUpdate>;
+  const menu = candidate.menu;
+  return (
+    candidate.type === menuPreviewChanged &&
+    typeof candidate.revision === 'number' &&
+    Number.isSafeInteger(candidate.revision) &&
+    candidate.revision > 0 &&
+    !!menu &&
+    typeof menu.name === 'string' &&
+    typeof menu.category === 'string' &&
+    typeof menu.cover === 'string' &&
+    typeof menu.logo === 'string' &&
+    Array.isArray(menu.banners) &&
+    Array.isArray(menu.products)
+  );
+}
