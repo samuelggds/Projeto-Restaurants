@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test';
 import path from 'node:path';
 import { isSignupApiRoute } from './helpers/signupApiRoute';
 
+const externalFont = /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//;
+
 test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a aprovação', async ({
   page,
   browser,
@@ -11,6 +13,7 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
   const requests: string[] = [];
   await page.route(isSignupApiRoute, async (route) => {
     const req = route.request();
+    if (externalFont.test(req.url())) return route.abort();
     if (!['xhr', 'fetch'].includes(req.resourceType())) return route.fallback();
     const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
     const json = (body: unknown, code = 200) => route.fulfill({ json: body, status: code });
@@ -111,6 +114,7 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
   try {
     await otherDevice.route(isSignupApiRoute, async (route) => {
       const req = route.request();
+      if (externalFont.test(req.url())) return route.abort();
       if (!['xhr', 'fetch'].includes(req.resourceType())) return route.continue();
       const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
       if (endpoint === '/admin-portal/padaria/exchange') {
@@ -125,7 +129,7 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
       return route.fulfill({ status: endpoint === '/auth/refresh' ? 401 : 404, json: {} });
     });
     const login = await otherDevice.newPage();
-    await login.goto(permanentUrl);
+    await login.goto(permanentUrl, { waitUntil: 'domcontentloaded' });
     await expect(login).toHaveURL(new URL('/padaria/admin', permanentUrl).href);
     await expect(login.getByLabel('Senha', { exact: true })).toBeVisible();
   } finally {
@@ -172,6 +176,7 @@ test('lê frente e verso, gera as fotos e permite trocar apenas a foto de um pro
   );
   await page.route(isSignupApiRoute, async (route) => {
     const req = route.request();
+    if (externalFont.test(req.url())) return route.abort();
     if (!['xhr', 'fetch'].includes(req.resourceType())) return route.continue();
     const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
     const json = (body: unknown, status = 200) => route.fulfill({ json: body, status });

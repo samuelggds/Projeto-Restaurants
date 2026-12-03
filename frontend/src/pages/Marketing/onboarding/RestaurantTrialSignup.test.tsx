@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import axios from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RestaurantTrialSignup from './RestaurantTrialSignup';
+import type { SignupPreviewFrame } from './signupPreviewFrame';
 import { createPersistentImageDataUrl } from '../../../utils/persistentImage';
 
 vi.mock('../../../Services/api', () => ({
@@ -147,16 +148,12 @@ describe('solicitação de teste grátis do restaurante', () => {
       chooseStorefrontPhoto('banner-1', 'forno.jpg');
     });
     expect(post).not.toHaveBeenCalled();
-    const frame = container.querySelector<HTMLIFrameElement>('#gx-signup-preview iframe')!;
-    await act(async () => {
-      frame.dispatchEvent(new Event('load'));
-      await import('./SignupStorefrontContent');
-    });
-    await vi.waitFor(async () => {
-      await act(async () => {});
-      expect(frame.contentDocument?.body.textContent).toContain('North Pizza');
-      expect(frame.contentDocument?.body.innerHTML).toContain(btoa('capa.jpg'));
-      expect(frame.contentDocument?.body.innerHTML).toContain(btoa('perfil.jpg'));
+    const frame = container.querySelector<SignupPreviewFrame>('#gx-signup-preview iframe')!;
+    expect(frame.menuPreview).toMatchObject({
+      name: 'North Pizza',
+      cover: 'data:image/webp;base64,' + btoa('capa.jpg'),
+      logo: 'data:image/webp;base64,' + btoa('perfil.jpg'),
+      banners: expect.arrayContaining([expect.objectContaining({ title: 'Noite de pizza' })]),
     });
     post.mockImplementation(async (url, body) => {
       if (url.endsWith('/challenge')) return { data: { challenge: 'c', expiresInMinutes: 10 } };

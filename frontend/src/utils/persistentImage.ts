@@ -1,4 +1,10 @@
-const ACCEPTED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const IMAGE_TYPES_BY_EXTENSION = new Map([
+  ['jpg', 'image/jpeg'],
+  ['jpeg', 'image/jpeg'],
+  ['png', 'image/png'],
+  ['webp', 'image/webp'],
+]);
+const ACCEPTED_IMAGE_TYPES = new Set(IMAGE_TYPES_BY_EXTENSION.values());
 const MAX_INPUT_BYTES = 5 * 1024 * 1024;
 // Mantém o JSON completo abaixo do limite padrão de 1 MB do backend.
 export const PERSISTENT_IMAGE_MAX_DATA_URL_LENGTH = 700_000;
@@ -139,16 +145,33 @@ export async function optimizePersistentImageDataUrl(
   return optimizeImageSource(source, maxDimension, options);
 }
 
-function readImageFile(file: File) {
-  if (!ACCEPTED_IMAGE_TYPES.has(file.type)) {
-    throw new Error('Use uma imagem JPG, PNG ou WebP.');
+export function checkImageFile(file: File): { mimeType: string; error?: never } | { error: string; mimeType?: never } {
+  const extension = /\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase();
+  const mimeType = file.type || IMAGE_TYPES_BY_EXTENSION.get(extension || '');
+  if (!mimeType || !ACCEPTED_IMAGE_TYPES.has(mimeType)) {
+    return { error: 'Use uma imagem JPG, PNG ou WebP.' };
   }
-
   if (file.size > MAX_INPUT_BYTES) {
-    throw new Error('A imagem deve ter no máximo 5 MB.');
+    return { error: 'A imagem deve ter no máximo 5 MB.' };
   }
+  return { mimeType };
+}
 
-  return readBlobAsDataUrl(file);
+async function readImageFile(file: File) {
+  const checked = checkImageFile(file);
+  if (checked.error) throw new Error(checked.error);
+  if (file.type) return readBlobAsDataUrl(file);
+
+  // Some file pickers omit MIME even for valid photos. Check the actual file
+  // signature before decoding a file whose type came only from its extension.
+  const source = await readBlobAsDataUrl(file.slice(0, file.size, checked.mimeType));
+  const start = source.indexOf(',') + 1;
+  const header = atob(source.slice(start, start + 16));
+  const matches = (checked.mimeType === 'image/jpeg' && header.startsWith('\xff\xd8\xff'))
+    || (checked.mimeType === 'image/png' && header.startsWith('\x89PNG\r\n\x1a\n'))
+    || (checked.mimeType === 'image/webp' && header.startsWith('RIFF') && header.slice(8, 12) === 'WEBP');
+  if (!matches) throw new Error('O arquivo selecionado não é uma imagem válida.');
+  return source;
 }
 
 export async function createPersistentImageDataUrl(

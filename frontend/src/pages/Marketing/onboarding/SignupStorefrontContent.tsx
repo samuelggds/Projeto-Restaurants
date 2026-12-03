@@ -1,25 +1,23 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
-import { StyleSheetManager } from 'styled-components';
 import { GlobalStyles } from '../../../../GlobalStyles/globalStyles';
 import { installReadOnlyHelpPreview } from '../../../features/employee-help/readOnlyHelpPreview';
 import { buildHomeData } from '../../Home/adapters/homeDataAdapter';
 import { FigmaDeliveryExperience } from '../../Home/FigmaDeliveryExperience';
-import storefrontFonts from '../landing/storefrontDemo/storefrontFrame.css?inline';
-import type { SignupStorefrontPreviewProps } from './SignupStorefrontPreview';
+import '../landing/storefrontDemo/storefrontFrame.css';
+import type { SignupStorefrontPreviewProps } from './signupPreviewFrame';
 
 export default function SignupStorefrontContent({
-  frame,
   name,
   category,
   cover,
   logo,
   products,
   banners,
-}: SignupStorefrontPreviewProps & { frame: Document }) {
+}: SignupStorefrontPreviewProps) {
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (root.current) return installReadOnlyHelpPreview(root.current);
-  }, [frame]);
+  }, []);
   const data = useMemo(
     () =>
       buildHomeData(
@@ -31,7 +29,7 @@ export default function SignupStorefrontContent({
             description: product.description,
             category: { name: product.category.trim() || 'Cardápio' },
             price: product.price,
-            image: product.pendingPhoto || product.image,
+            image: product.image,
           })),
         {
           isOpenForOrders: false,
@@ -55,12 +53,11 @@ export default function SignupStorefrontContent({
   );
 
   return (
-    <StyleSheetManager target={frame.head}>
+    <>
       <GlobalStyles />
-      <style>{storefrontFonts}</style>
       <div ref={root}>
         <FigmaDeliveryExperience data={data} darkMode={false} />
       </div>
-    </StyleSheetManager>
+    </>
   );
 }
