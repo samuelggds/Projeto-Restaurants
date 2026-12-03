@@ -1,3 +1,4 @@
+import { getWhatsappAiOperationalStatus } from '../../restaurantWhatsappAi/controllers/RestaurantWhatsappAiOperationalController.js';
 import { listWhatsappInbox, readWhatsappInbox, sendWhatsappInbox } from '../../restaurantWhatsappAi/controllers/RestaurantWhatsappAiInboxController.js';
 import { lookupWhatsappConversation, changeWhatsappConversationMode } from '../../restaurantWhatsappAi/controllers/RestaurantWhatsappAiHandoffController.js';
 import { json, Router } from 'express';
@@ -147,6 +148,7 @@ router.put('/whatsapp/profile-photo', authMiddleware, adminMiddleware, (req, res
   UpdateWhatsappProfilePhotoController.handle(req, res),
 );
 
+router.get('/whatsapp/ai/operations', authMiddleware, adminMiddleware, getWhatsappAiOperationalStatus);
 router.get('/whatsapp/ai/inbox', authMiddleware, adminMiddleware, listWhatsappInbox);
 router.post('/whatsapp/ai/inbox/history', authMiddleware, adminMiddleware, json({ limit: '2kb' }), readWhatsappInbox);
 router.post('/whatsapp/ai/inbox/send', authMiddleware, adminMiddleware, json({ limit: '8kb' }), sendWhatsappInbox);
