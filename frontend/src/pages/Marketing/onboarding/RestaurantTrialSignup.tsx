@@ -24,8 +24,12 @@ import OpeningStatus from './OpeningStatus';
 import { RESTAURANT_TRIAL_PATH } from '../marketingPaths';
 import { trialDuration } from '../trialDuration';
 import { SignupMenuFields } from './SignupMenuFields';
+import { SignupStorefrontEditor } from './SignupStorefrontEditor';
+import { SignupStorefrontPreview } from './SignupStorefrontPreview';
+import { useSignupStorefront } from './useSignupStorefront';
 import { MAX_SIGNUP_PRODUCTS, useSignupMenu } from './useSignupMenu';
 import './RestaurantTrialSignup.css';
+import './SignupStorefrontEditor.css';
 
 const storefronts: Partial<Record<RestaurantCategory, DemoSlug>> = {
   PIZZARIA: 'forno-alto',
@@ -42,6 +46,8 @@ export default function RestaurantTrialSignup() {
     ? demoStores[storefronts[demoModel as RestaurantCategory]]
     : null;
   const [category, setCategory] = useState<RestaurantCategory | ''>('');
+  const [restaurantName, setRestaurantName] = useState('');
+  const storefront = useSignupStorefront(category, restaurantName);
   const [requestedPlan, setRequestedPlan] = useState(query.get('plano') || 'BASICO');
   const [plans, setPlans] = useState<TrialPlan[] | null>(null);
   const [registration, setRegistration] = useState<'loading' | 'enabled' | 'contact' | 'error'>(
@@ -60,7 +66,8 @@ export default function RestaurantTrialSignup() {
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const [notice, setNotice] = useState('');
   const plan = plans?.find((item) => item.code === requestedPlan) || plans?.[0];
-  const prepareMenu = !menu.session && (menu.files.length > 0 || menu.items.length > 0);
+  const prepareMenu =
+    !menu.session && (menu.files.length > 0 || menu.items.length > 0 || storefront.changed);
   const hasPendingPhotos = menu.files.some((file) => !file.processed);
   const selectedDemoSlug = category && storefronts[category];
   const photo = selectedDemoSlug
@@ -118,6 +125,7 @@ export default function RestaurantTrialSignup() {
     try {
       const next = await requestTrialCode(values.email);
       if (menu.session || (details && details.email !== values.email)) {
+        storefront.clearUploads();
         menu.resetSession(details?.email === values.email);
       }
       if (challenge && !editing) setNotice('Novo código enviado. Use o código mais recente.');
@@ -145,7 +153,15 @@ export default function RestaurantTrialSignup() {
 
   function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!category || !plan || registration !== 'enabled' || pending.current || menu.job) return;
+    if (
+      !category ||
+      !plan ||
+      registration !== 'enabled' ||
+      pending.current ||
+      menu.job ||
+      storefront.reading
+    )
+      return;
     const form = event.currentTarget;
     const values = new FormData(form);
     const read = (key: string) => String(values.get(key) || '').trim();
@@ -154,6 +170,10 @@ export default function RestaurantTrialSignup() {
       isValidWhatsappOrderPhone(phone.value) ? '' : 'Informe um número brasileiro com DDD.',
     );
     if (!form.reportValidity()) return;
+    if (storefront.banners.some((b) => !b.title.trim())) {
+      setError('Preencha o título de cada banner antes de continuar.');
+      return;
+    }
     void sendCode({
       email: read('email').toLowerCase(),
       restaurantName: read('restaurantName'),
@@ -169,7 +189,7 @@ export default function RestaurantTrialSignup() {
 
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!challenge || !details || pending.current || menu.job) return;
+    if (!challenge || !details || pending.current || menu.job || storefront.reading) return;
     const form = event.currentTarget;
     if (!form.reportValidity()) return;
     const fields = new FormData(form);
@@ -209,6 +229,9 @@ export default function RestaurantTrialSignup() {
         ? {
             menuToken: menu.session.menuToken,
             ...(menu.items.length ? { menuItems: menu.reviewedProducts() } : {}),
+            ...(storefront.changed
+              ? { storefront: await storefront.reviewedStorefront(menu.session.menuToken) }
+              : {}),
           }
         : { challenge: challenge.challenge, code: String(fields.get('code') || '') };
       const result = await requestRestaurantOpening({
@@ -220,6 +243,7 @@ export default function RestaurantTrialSignup() {
       if (result.status === 'PENDING' || result.status === 'APPROVED') {
         window.dispatchEvent(new Event('gx:commercial-trial-confirmed'));
       }
+      storefront.clearUploads();
       menu.clear();
       setChallenge(null);
     } catch (err) {
@@ -234,6 +258,7 @@ export default function RestaurantTrialSignup() {
           'As condições desse plano mudaram. Revise o plano atualizado e confirme sua escolha.',
         );
       } else if (isAxiosError(err) && err.response?.data?.code === 'TRIAL_MENU_SESSION_INVALID') {
+        storefront.clearUploads();
         menu.resetSession();
         setChallenge(null);
         setError('A verificação expirou. Peça um novo código para continuar com seus produtos.');
@@ -255,6 +280,7 @@ export default function RestaurantTrialSignup() {
     }
   }
 
+  const showPreview = registration === 'enabled' && !tracking && !receipt;
   return (
     <main className="gx-trial">
       <header className="gx-trial__nav">
@@ -268,26 +294,48 @@ export default function RestaurantTrialSignup() {
       </header>
       <div
         className={
-          receipt || tracking || (menu.session && !editing)
-            ? 'gx-trial__layout gx-trial__layout--complete'
-            : 'gx-trial__layout'
+          showPreview
+            ? 'gx-trial__layout gx-trial__layout--preview'
+            : receipt || tracking
+              ? 'gx-trial__layout gx-trial__layout--complete'
+              : 'gx-trial__layout'
         }
       >
-        <aside className="gx-trial__story" aria-label="Seu cardápio na GastroNexa">
-          <img src={photo || '/marketing-vitrines/hero-restaurantes-mobile-640.webp'} alt="" />
-          <div>
-            <p>
-              Seu restaurante,
-              <br />
-              <em>com a sua cara.</em>
-            </p>
-            <span>
-              {demo
-                ? `Você experimentou o cardápio ${demo.name}. Agora escolha o tipo da sua loja.`
-                : 'Escolha o tipo da sua loja e personalize o cardápio com seus pratos e preços.'}
-            </span>
-          </div>
-        </aside>
+        {showPreview ? (
+          <aside
+            id="gx-signup-preview"
+            className="gx-trial__preview"
+            aria-label="Prévia do seu cardápio"
+          >
+            <SignupStorefrontPreview
+              name={restaurantName.trim() || 'Seu restaurante'}
+              category={storefront.defaults.category}
+              cover={storefront.cover}
+              logo={storefront.logo}
+              banners={storefront.banners}
+              products={menu.items.length ? menu.items : storefront.defaults.products}
+            />
+            <a className="gx-trial__preview-jump" href="#gx-trial-title">
+              Voltar ao cadastro
+            </a>
+          </aside>
+        ) : (
+          <aside className="gx-trial__story" aria-label="Seu cardápio na GastroNexa">
+            <img src={photo || '/marketing-vitrines/hero-restaurantes-mobile-640.webp'} alt="" />
+            <div>
+              <p>
+                Seu restaurante,
+                <br />
+                <em>com a sua cara.</em>
+              </p>
+              <span>
+                {demo
+                  ? `Você experimentou o cardápio ${demo.name}. Agora escolha o tipo da sua loja.`
+                  : 'Escolha o tipo da sua loja e personalize o cardápio com seus pratos e preços.'}
+              </span>
+            </div>
+          </aside>
+        )}
         <section className="gx-trial__panel" aria-labelledby="gx-trial-title">
           {tracking || receipt ? (
             <OpeningStatus
@@ -349,9 +397,15 @@ export default function RestaurantTrialSignup() {
                 )}
               </p>
               <form onSubmit={confirm} aria-busy={busy}>
+                <a className="gx-trial__preview-jump" href="#gx-signup-preview">
+                  Ver prévia do meu cardápio
+                </a>
                 <fieldset disabled={busy} className="gx-trial__fields">
                   {menu.session ? (
-                    <SignupMenuFields menu={menu} review />
+                    <>
+                      <SignupStorefrontEditor storefront={storefront} />
+                      <SignupMenuFields menu={menu} review />
+                    </>
                   ) : (
                     <label>
                       Código do e-mail
@@ -368,15 +422,18 @@ export default function RestaurantTrialSignup() {
                   )}
                   {!prepareMenu && (
                     <>
-                      {menu.session && !menu.items.length && !menu.job && (
-                        <label className="gx-trial__agree">
-                          <input name="useTemplate" type="checkbox" required />
-                          <span>
-                            Usar o cardápio modelo do meu tipo de restaurante e deixar as fotos de
-                            lado. Poderei cadastrar meus produtos no painel.
-                          </span>
-                        </label>
-                      )}
+                      {menu.session &&
+                        !menu.items.length &&
+                        !menu.job &&
+                        (menu.files.length > 0 || !storefront.changed) && (
+                          <label className="gx-trial__agree">
+                            <input name="useTemplate" type="checkbox" required />
+                            <span>
+                              Usar o cardápio modelo do meu tipo de restaurante e deixar as fotos de
+                              lado. Poderei cadastrar meus produtos no painel.
+                            </span>
+                          </label>
+                        )}
                       {menu.session && menu.items.length > 0 && hasPendingPhotos && !menu.job && (
                         <label className="gx-trial__agree">
                           <input name="useReviewedItems" type="checkbox" required />
@@ -421,6 +478,10 @@ export default function RestaurantTrialSignup() {
                           .
                         </span>
                       </label>
+                      <small>
+                        Ao solicitar o teste, você confirma o cardápio e as imagens da prévia para a
+                        abertura do restaurante.
+                      </small>
                     </>
                   )}
                 </fieldset>
@@ -433,7 +494,12 @@ export default function RestaurantTrialSignup() {
                 <button
                   type="submit"
                   className="gx-trial__primary"
-                  disabled={busy || Boolean(menu.job) || Boolean(menu.session && menu.selection)}
+                  disabled={
+                    busy ||
+                    storefront.reading ||
+                    Boolean(menu.job) ||
+                    Boolean(menu.session && menu.selection)
+                  }
                 >
                   {busy
                     ? 'Aguarde…'
@@ -466,6 +532,12 @@ export default function RestaurantTrialSignup() {
             <>
               <h1 id="gx-trial-title">Cadastre seu restaurante</h1>
               <p>Monte seu primeiro cardápio e solicite um teste grátis para o seu restaurante.</p>
+              {!category && demo && (
+                <p>Você experimentou o cardápio {demo.name}. Escolha o tipo da sua loja.</p>
+              )}
+              <a className="gx-trial__preview-jump" href="#gx-signup-preview">
+                Ver prévia do meu cardápio
+              </a>
               <form onSubmit={start} aria-busy={busy}>
                 <fieldset disabled={busy} className="gx-trial__fields">
                   <div className="gx-trial__pair">
@@ -474,7 +546,8 @@ export default function RestaurantTrialSignup() {
                       <input
                         name="restaurantName"
                         autoComplete="organization"
-                        defaultValue={details?.restaurantName}
+                        value={restaurantName}
+                        onChange={(e) => setRestaurantName(e.currentTarget.value)}
                         minLength={2}
                         maxLength={120}
                         required
@@ -546,6 +619,7 @@ export default function RestaurantTrialSignup() {
                       Quero receber os links de acesso e os lembretes da mensalidade neste WhatsApp.
                     </span>
                   </label>
+                  <SignupStorefrontEditor storefront={storefront} />
                   <SignupMenuFields menu={menu} />
                   <label>
                     Plano
@@ -596,7 +670,7 @@ export default function RestaurantTrialSignup() {
                 <button
                   className="gx-trial__primary"
                   type="submit"
-                  disabled={busy || !plan || Boolean(menu.job)}
+                  disabled={busy || storefront.reading || !plan || Boolean(menu.job)}
                 >
                   {busy
                     ? 'Aguarde…'

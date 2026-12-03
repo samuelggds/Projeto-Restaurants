@@ -10,6 +10,7 @@
     "test:e2e:rls": "node scripts/runTenantE2E.mjs --rls-only",
     "test:scale": "node scripts/runTenantE2E.mjs --scale",
     "scripts:check": "node scripts/checkOperationalScripts.mjs",
+    "signup:catalog": "node ./scripts/runTsxWithOsUserInfoFallback.cjs scripts/printSignupStorefrontCatalog.ts --write",
     "credentials:encrypt": "node ./scripts/runTsxWithOsUserInfoFallback.cjs scripts/encryptGatewayCredentials.ts",
     "credentials:rotate": "node ./scripts/runTsxWithOsUserInfoFallback.cjs scripts/encryptGatewayCredentials.ts --rotate",
     "efi:open-finance:configure": "node ./scripts/runTsxWithOsUserInfoFallback.cjs scripts/configureEfiOpenFinance.ts",

@@ -148,11 +148,24 @@ export async function uploadTrialProductPhoto(
   return data;
 }
 
+export type TrialStorefront = {
+  coverImageId?: string;
+  logoImageId?: string;
+  banners?: Array<{
+    title: string;
+    description?: string;
+    highlight?: string;
+    templateIndex?: number;
+    imageId?: string;
+  }>;
+};
+
 export type TrialProof =
   | { challenge: string; code: string }
   | {
       menuToken: string;
       menuItems?: TrialMenuProduct[];
+      storefront?: TrialStorefront;
     };
 
 export type OpeningStatus = {

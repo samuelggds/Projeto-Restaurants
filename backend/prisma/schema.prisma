@@ -2733,6 +2733,7 @@ model RestaurantSignupRequest {
   trialDays       Int?
   passwordHash    String?
   menuItems       Json?
+  storefront      Json?
   status          RestaurantSignupStatus @default(AWAITING_PAYMENT)
   paymentReference String? @unique
   checkoutUrl     String?

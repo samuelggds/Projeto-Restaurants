@@ -1,0 +1,46 @@
+.signup-storefront-preview {
+  width: min(100%, 390px);
+  margin-inline: auto;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.signup-storefront-preview > h2 {
+  margin: 0;
+  font-size: 1rem;
+  text-align: center;
+}
+
+.signup-storefront-preview > iframe {
+  display: block;
+  width: 100%;
+  height: 800px;
+  border: 1px solid #d9cabc;
+  border-radius: 16px;
+  box-sizing: border-box;
+  background: white;
+}
+
+.signup-storefront-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+
+.signup-storefront-shortcuts button {
+  min-height: 40px;
+  padding: 4px 12px;
+  border: 1px solid #d9cabc;
+  border-radius: 20px;
+  background: white;
+  color: #55323d;
+  font: inherit;
+  cursor: pointer;
+}
+
+.signup-storefront-shortcuts button:hover,
+.signup-storefront-shortcuts button:focus-visible {
+  background: #f8e9e8;
+}

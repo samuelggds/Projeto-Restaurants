@@ -12,6 +12,7 @@ import { initialStorefronts } from '../../restaurants/services/initialStorefront
 import { queueOwnerWhatsapp } from '../../restaurants/services/ownerWhatsappNotifications.js';
 import { menuOwnerKey, portalKeyFor } from '../../restaurants/services/trialSignupCredentials.js';
 import { reviewedTrialItemsSchema } from '../../restaurants/services/trialSignupMenuStore.js';
+import { signupStorefrontSchema } from '../../restaurants/services/trialSignupStorefront.js';
 import { matchesSignupPayment, signupGateway } from '../../restaurants/services/signupPaymentService.js';
 import { conflict, notFound } from '../domain/superAdminErrors.js';
 import superAdminRepository, { type AuditContext } from '../repositories/SuperAdminRepository.js';
@@ -43,10 +44,12 @@ async function openRestaurant(tx: Prisma.TransactionClient, request: RestaurantS
     name: request.ownerName, email: request.email, password: request.passwordHash, role: 'ADMIN', active: true,
     mustChangePassword: false, emailVerifiedAt: openedAt, emailVerificationRequired: true, restaurantId: restaurant.id,
   } });
+  const draftOwner = { requestId: request.id, ownerKey: menuOwnerKey(request.email) };
   const menu = request.menuItems === null ? undefined : {
-    items: reviewedTrialItemsSchema.parse(request.menuItems), requestId: request.id, ownerKey: menuOwnerKey(request.email),
+    items: reviewedTrialItemsSchema.parse(request.menuItems), ...draftOwner,
   };
-  await initializeRestaurantStorefront(tx, restaurant.id, category, menu);
+  const storefront = request.storefront == null ? undefined : { choices: signupStorefrontSchema.parse(request.storefront), ...draftOwner };
+  await initializeRestaurantStorefront(tx, restaurant.id, category, menu, storefront);
   const period = { restaurantId: restaurant.id, plan: request.plan, currentPeriodStart: openedAt };
   if (request.trialDays !== null) {
     const trialEndsAt = addBusinessDays(openedAt, request.trialDays, 'America/Sao_Paulo');
@@ -108,7 +111,7 @@ export async function reviewRestaurantSignup(idInput: unknown, input: unknown, c
     await tx.trialSignupMenuAsset.deleteMany({ where: { requestId: id } });
     await tx.restaurantSignupRequest.update({ where: { id }, data: {
       status: review.decision, decidedAt: now, decidedById: actor.id, restaurantId,
-      passwordHash: null, menuItems: Prisma.DbNull,
+      passwordHash: null, menuItems: Prisma.DbNull, storefront: Prisma.DbNull,
       ...(review.decision === 'REJECTED' && { rejectionReason: review.reason }),
       ...(!approved && prepaid && { refundStatus: 'PENDING', refundNextAttemptAt: now }),
     } });

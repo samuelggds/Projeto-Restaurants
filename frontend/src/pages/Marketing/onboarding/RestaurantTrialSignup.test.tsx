@@ -3,11 +3,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import axios from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RestaurantTrialSignup from './RestaurantTrialSignup';
+import { createPersistentImageDataUrl } from '../../../utils/persistentImage';
 
 vi.mock('../../../Services/api', () => ({
   default: { defaults: { baseURL: 'https://api.example.test', timeout: 15000 } },
 }));
-vi.mock('../../../utils/persistentImage', () => ({
+vi.mock(import('../../../utils/persistentImage'), async (importOriginal) => ({
+  ...(await importOriginal()),
   createPersistentImageDataUrl: vi.fn(
     async (file: File) => 'data:image/webp;base64,' + btoa(file.name),
   ),
@@ -102,6 +104,170 @@ describe('solicitação de teste grátis do restaurante', () => {
     });
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }
+  function chooseStorefrontPhoto(slot: string, name: string) {
+    const input = field('storefront-' + slot);
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: [new File(['imagem'], name, { type: 'image/jpeg' })],
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  it('aguarda a leitura e conserva a última capa escolhida quando a primeira termina atrasada', async () => {
+    let finishFirst!: (value: string) => void;
+    vi.mocked(createPersistentImageDataUrl).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFirst = resolve;
+        }),
+    );
+    await render();
+    await act(async () => chooseStorefrontPhoto('cover', 'primeira.jpg'));
+    expect(button('Receber código por e-mail').disabled).toBe(true);
+    await act(async () => chooseStorefrontPhoto('cover', 'ultima.jpg'));
+    expect(button('Receber código por e-mail').disabled).toBe(false);
+    await act(async () => finishFirst('data:image/webp;base64,' + btoa('primeira.jpg')));
+    const selected = field('storefront-cover')
+      .closest('.gx-storefront-editor__photo')!
+      .querySelector('img')!;
+    expect(selected.getAttribute('src')).toBe('data:image/webp;base64,' + btoa('ultima.jpg'));
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('mostra nome, capa, perfil e banners locais e envia só os IDs após o e-mail confirmado', async () => {
+    await render();
+    await act(async () => {
+      fill('restaurantName', 'North Pizza');
+      chooseStorefrontPhoto('cover', 'capa.jpg');
+      chooseStorefrontPhoto('logo', 'perfil.jpg');
+      button('Adicionar banner').click();
+    });
+    await act(async () => {
+      fill('storefrontBannerTitle', 'Noite de pizza');
+      chooseStorefrontPhoto('banner-1', 'forno.jpg');
+    });
+    expect(post).not.toHaveBeenCalled();
+    const frame = container.querySelector<HTMLIFrameElement>('#gx-signup-preview iframe')!;
+    await act(async () => {
+      frame.dispatchEvent(new Event('load'));
+      await import('./SignupStorefrontContent');
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(frame.contentDocument?.body.textContent).toContain('North Pizza');
+      expect(frame.contentDocument?.body.innerHTML).toContain(btoa('capa.jpg'));
+      expect(frame.contentDocument?.body.innerHTML).toContain(btoa('perfil.jpg'));
+    });
+    post.mockImplementation(async (url, body) => {
+      if (url.endsWith('/challenge')) return { data: { challenge: 'c', expiresInMinutes: 10 } };
+      if (url.endsWith('/menu-session')) return session();
+      if (url.endsWith('/upload-photo')) {
+        const { image, menuToken } = body as { image: string; menuToken: string };
+        expect(menuToken).toBe('sessao-do-cardapio');
+        return { data: { image, imageId: 'id-' + atob(image.split(',')[1]) } };
+      }
+      return { data: verified };
+    });
+    await verifyMenu();
+    expect(post.mock.calls.some(([url]) => url.endsWith('/upload-photo'))).toBe(false);
+    await act(async () => activateReviewed());
+    expect(post.mock.calls.filter(([url]) => url.endsWith('/upload-photo'))).toHaveLength(3);
+    expect(post).toHaveBeenLastCalledWith(
+      '/restaurant-trials/requests',
+      expect.objectContaining({
+        menuToken: 'sessao-do-cardapio',
+        storefront: {
+          coverImageId: 'id-capa.jpg',
+          logoImageId: 'id-perfil.jpg',
+          banners: expect.arrayContaining([
+            expect.objectContaining({ title: 'Noite de pizza', imageId: 'id-forno.jpg' }),
+          ]),
+        },
+      }),
+      expect.anything(),
+    );
+    expect(JSON.stringify(post.mock.calls.at(-1)?.[1])).not.toContain('data:image');
+  });
+
+  it('mantém a foto em caso de falha, reutiliza o upload do mesmo token e solicita novamente com outro e-mail', async () => {
+    await render();
+    await act(async () => {
+      chooseStorefrontPhoto('cover', 'capa.jpg');
+      chooseStorefrontPhoto('logo', 'perfil.jpg');
+    });
+    let verifiedEmail = '';
+    let failedLogo = false;
+    post.mockImplementation(async (url, body) => {
+      if (url.endsWith('/challenge')) return { data: { challenge: 'c', expiresInMinutes: 10 } };
+      if (url.endsWith('/menu-session')) {
+        verifiedEmail = (body as { email: string }).email;
+        return { data: { ...session().data, menuToken: verifiedEmail } };
+      }
+      if (url.endsWith('/upload-photo')) {
+        const { image, menuToken } = body as { image: string; menuToken: string };
+        const file = atob(image.split(',')[1]);
+        if (file === 'perfil.jpg' && !failedLogo) {
+          failedLogo = true;
+          throw new Error('Tente enviar a imagem novamente.');
+        }
+        return { data: { image, imageId: menuToken + file } };
+      }
+      if (verifiedEmail === 'dono@example.test') throw new Error('Falha temporária');
+      return { data: verified };
+    });
+    await verifyMenu();
+    await act(async () => activateReviewed());
+    expect(container.textContent).toContain('Tente enviar a imagem novamente.');
+    expect(post.mock.calls.some(([url]) => url.endsWith('/requests'))).toBe(false);
+    await act(async () => submit());
+    expect(container.textContent).toContain('Falha temporária');
+    const coverUploads = () =>
+      post.mock.calls.filter(
+        ([url, body]) =>
+          url.endsWith('/upload-photo') &&
+          (body as { image: string }).image.endsWith(btoa('capa.jpg')),
+      );
+    expect(coverUploads()).toHaveLength(1);
+    await act(async () => button('Editar dados').click());
+    await act(async () => fill('email', 'novo@example.test'));
+    await act(async () => submit());
+    await act(async () => {
+      fill('code', '654321');
+      submit();
+    });
+    await waitForMenuIdle();
+    await act(async () => activateReviewed());
+    expect(coverUploads()).toHaveLength(2);
+    expect(post).toHaveBeenLastCalledWith(
+      '/restaurant-trials/requests',
+      expect.objectContaining({
+        email: 'novo@example.test',
+        storefront: {
+          coverImageId: 'novo@example.testcapa.jpg',
+          logoImageId: 'novo@example.testperfil.jpg',
+        },
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('envia uma lista vazia quando o proprietário retira todos os banners do modelo', async () => {
+    await render();
+    while (container.querySelector('[name="storefrontBannerTitle"]')) {
+      await act(async () => button('Remover banner').click());
+    }
+    post
+      .mockResolvedValueOnce({ data: { challenge: 'c', expiresInMinutes: 10 } })
+      .mockResolvedValueOnce(session());
+    await verifyMenu();
+    await act(async () => activateReviewed());
+    expect(post).toHaveBeenLastCalledWith(
+      '/restaurant-trials/requests',
+      expect.objectContaining({ storefront: { banners: [] } }),
+      expect.anything(),
+    );
+  });
+
   async function verifyMenu() {
     await startChallenge();
     fill('code', '123456');
