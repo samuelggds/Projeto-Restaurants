@@ -11,9 +11,9 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
   const email = 'proprietaria@example.test';
   let status: 'PENDING' | 'APPROVED' = 'PENDING';
   const requests: string[] = [];
+  await page.route(externalFont, (route) => route.abort());
   await page.route(isSignupApiRoute, async (route) => {
     const req = route.request();
-    if (externalFont.test(req.url())) return route.abort();
     if (!['xhr', 'fetch'].includes(req.resourceType())) return route.fallback();
     const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
     const json = (body: unknown, code = 200) => route.fulfill({ json: body, status: code });
@@ -112,9 +112,9 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
 
   const otherDevice = await browser.newContext();
   try {
+    await otherDevice.route(externalFont, (route) => route.abort());
     await otherDevice.route(isSignupApiRoute, async (route) => {
       const req = route.request();
-      if (externalFont.test(req.url())) return route.abort();
       if (!['xhr', 'fetch'].includes(req.resourceType())) return route.continue();
       const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
       if (endpoint === '/admin-portal/padaria/exchange') {
@@ -170,13 +170,9 @@ test('lê frente e verso, gera as fotos e permite trocar apenas a foto de um pro
   };
   let frontPhoto: string | undefined;
   const requests: string[] = [];
-  await page.route(
-    (url) => ['fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.hostname),
-    (route) => route.abort(),
-  );
+  await page.route(externalFont, (route) => route.abort());
   await page.route(isSignupApiRoute, async (route) => {
     const req = route.request();
-    if (externalFont.test(req.url())) return route.abort();
     if (!['xhr', 'fetch'].includes(req.resourceType())) return route.continue();
     const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
     const json = (body: unknown, status = 200) => route.fulfill({ json: body, status });

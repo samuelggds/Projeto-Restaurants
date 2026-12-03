@@ -120,7 +120,8 @@ test('o cadastro mostra dados e fotos no cardápio oficial, com carrossel e nave
   // the form is edited. The actual user action opens the same live preview.
   await expect(iframe).toHaveCount(0);
   await page.getByRole('link', { name: 'Ver prévia do meu cardápio' }).click();
-  await expect(iframe).toHaveAttribute('sandbox', 'allow-same-origin');
+  await expect(iframe).toHaveAttribute('sandbox', 'allow-same-origin allow-scripts');
+  await expect(iframe).toHaveAttribute('src', '/vitrine-demo.html?view=cadastro');
   await expect(
     preview.getByRole('heading', { name: 'Pizzaria do Farol', exact: true }),
   ).toBeVisible();
