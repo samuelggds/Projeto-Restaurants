@@ -20,6 +20,8 @@ jobs:
     # Preinstalled Linux browser dependencies; keep browser tests and versions intact.
     container:
       image: mcr.microsoft.com/playwright:v1.64.0-noble
+      # Keep browser rendering buffers in a private tmpfs with room for image-heavy frames.
+      options: --shm-size=1g
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -81,6 +83,7 @@ jobs:
             echo "::group::WebKit isolated suite: $suite"
             echo "Memory before $suite"
             free -m
+            df -h /dev/shm
             if npx playwright test --project=webkit \
               --output="test-results/portable-$suite" "$@" \
               2>&1 | tee -a ../cross-browser-webkit.log; then
@@ -91,6 +94,8 @@ jobs:
             fi
             echo "Memory after $suite"
             free -m
+            df -h /dev/shm
+            if [ -r /sys/fs/cgroup/memory.events ]; then cat /sys/fs/cgroup/memory.events; fi
             ps -eo pid,ppid,rss,stat,comm --sort=-rss | head -25 || true
             (journalctl -k --no-pager -n 45 || true) | grep -Ei 'webkit|oom|segfault|killed process|memory' || true
             echo "::endgroup::"
@@ -103,7 +108,7 @@ jobs:
           run_webkit signup-mobile-photos e2e/restaurant-trial.spec.ts \
             --grep="$mobile_test" --grep-invert="$exclusions"
           run_webkit signup-live-preview e2e/signup-storefront-preview.spec.ts \
-            --grep-invert="$exclusions"
+            --grep-invert="$exclusions" --repeat-each=3
           test "$failures" -eq 0
       - name: Upload browser diagnostics
         if: always()
