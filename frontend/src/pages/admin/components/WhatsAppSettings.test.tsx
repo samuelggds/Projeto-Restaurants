@@ -68,6 +68,7 @@ describe('WhatsAppSettings', () => {
     expect(markup).toContain('Saiu para entrega');
     expect(markup).toContain('Entregue / cancelado');
     expect(markup).toContain('Assistente de WhatsApp');
+    expect(markup).toContain('Monitoramento do atendimento');
     expect(markup.match(/role="switch"/g)).toHaveLength(4);
     for (const name of ['whatsappEnabled', 'receiveStatusNotifications', 'whatsappAiEnabled', 'whatsappAiTypingEnabled']) {
       const control = markup.match(new RegExp('<input[^>]*name="' + name + '"[^>]*>'))?.[0];

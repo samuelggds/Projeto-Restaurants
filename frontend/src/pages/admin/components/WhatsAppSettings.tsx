@@ -1,3 +1,4 @@
+import { WhatsappAiOperationalMonitor } from './WhatsappAiOperationalMonitor';
 import { WhatsappInbox } from './WhatsappInbox';
 import { WhatsappConversationControl } from './WhatsappConversationControl';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -454,6 +455,7 @@ export function WhatsAppSettings({ settings, update }: Props) {
 
           <WhatsappConversationControl key={identity.id} />
           <WhatsappInbox key={'inbox-'+identity.id} />
+          <WhatsappAiOperationalMonitor key={'operations-'+identity.id} />
 
           <section className="card">
             <header className="card-heading"><span className="step">3</span><div><h3>Mensagens automáticas</h3><p>Defina a mensagem inicial do restaurante e os principais avisos do pedido.</p></div></header>

@@ -244,3 +244,58 @@ test('admin controls only its customer conversation and discards queued messages
     await Promise.all([prisma.$disconnect(),runtimePrisma.$disconnect()]);
   }
 });
+
+test('operational metrics are admin-only, tenant scoped and read-only', {timeout:120_000},async()=>{
+  await resetTenantE2EDatabase();
+  const fixture=await seedTenantE2EFixture();
+  const runtime=await startTenantTestApplication();
+  const previous=process.env.RESTAURANT_WHATSAPP_AI_TENANT_MONTHLY_MICROS;
+  const previousPlatform=process.env.RESTAURANT_WHATSAPP_AI_PLATFORM_MONTHLY_MICROS;
+  try{
+    process.env.RESTAURANT_WHATSAPP_AI_TENANT_MONTHLY_MICROS='10000';
+    process.env.RESTAURANT_WHATSAPP_AI_PLATFORM_MONTHLY_MICROS='100000';
+    const a=fixture.restaurants.a.id,b=fixture.restaurants.b.id;
+    const [clock]=await prisma.$queryRaw<Array<{period:string}>>`SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC','YYYY-MM') AS period`;
+    await prisma.$executeRaw`INSERT INTO "RestaurantWhatsappAiPlatformBudget" ("period","limitMicros","encumberedMicros","blocked")
+      VALUES (${clock.period},100000,1050,true)`;
+    for(const [restaurantId,cost] of [[a,50],[b,1000]] as const){
+      await withTenantDbContext(restaurantId,async db=>{
+        await db.$executeRaw`INSERT INTO "RestaurantWhatsappAiTenantBudget" ("restaurantId","period","limitMicros","encumberedMicros")
+          VALUES (${restaurantId},${clock.period},10000,${BigInt(cost)})`;
+        await db.$executeRaw`INSERT INTO "RestaurantWhatsappAiReservation" ("restaurantId","eventKey","period","model","reservedMicros","chargedMicros","status")
+          VALUES (${restaurantId},${'a'.repeat(64)},${clock.period},'fixture-model',${BigInt(cost)},${BigInt(cost)},'SETTLED')`;
+        await db.$executeRaw`INSERT INTO "RestaurantWhatsappAiTransport" ("restaurantId","eventKey","conversationKey","messageAt","status")
+          VALUES (${restaurantId},${'b'.repeat(64)},${'c'.repeat(64)},1,${restaurantId===a?'UNCERTAIN':'DONE'})`;
+      });
+    }
+    const path='/settings/whatsapp/ai/operations';
+    assert.equal((await apiRequest(runtime.baseUrl,path)).response.status,401);
+    assert.equal((await apiRequest(runtime.baseUrl,path,fixture.tokens.customerA)).response.status,403);
+    assert.equal((await apiRequest(runtime.baseUrl,path+'?restaurantId='+b,fixture.tokens.adminA)).response.status,400);
+    const own=await apiRequest(runtime.baseUrl,path,fixture.tokens.adminA);
+    const other=await apiRequest(runtime.baseUrl,path,fixture.tokens.adminB);
+    assert.equal(own.response.status,200,JSON.stringify(own.data));
+    assert.equal(other.response.status,200,JSON.stringify(other.data));
+    assert.match(own.response.headers.get('cache-control')||'',/no-store/u);
+    assert.equal(own.data.queue.uncertain24h,1);
+    assert.equal(own.data.queue.processed24h,0);
+    assert.equal(other.data.queue.uncertain24h,0);
+    assert.equal(other.data.queue.processed24h,1);
+    assert.equal(own.data.budget.settledMicros,'50');
+    assert.equal(own.data.budget.committedMicros,'50');
+    assert.equal(other.data.budget.settledMicros,'1000');
+    assert.equal(own.data.budget.inferencePaused,true);
+    assert.equal(own.data.budget.limitMicros,'10000');
+    assert.equal(own.data.budget.unresolvedCount,0);
+    assert.doesNotMatch(JSON.stringify(own.data),/fixture-model|eventKey|conversationKey|platformMicros|1050/u);
+    const [after]=await withTenantDbContext(a,db=>db.$queryRaw<Array<{status:string}>>`
+      SELECT "status" FROM "RestaurantWhatsappAiTransport" WHERE "restaurantId"=${a}`);
+    assert.equal(after.status,'UNCERTAIN');
+  }finally{
+    if(previous===undefined)delete process.env.RESTAURANT_WHATSAPP_AI_TENANT_MONTHLY_MICROS;else process.env.RESTAURANT_WHATSAPP_AI_TENANT_MONTHLY_MICROS=previous;
+    if(previousPlatform===undefined)delete process.env.RESTAURANT_WHATSAPP_AI_PLATFORM_MONTHLY_MICROS;else process.env.RESTAURANT_WHATSAPP_AI_PLATFORM_MONTHLY_MICROS=previousPlatform;
+    await runtime.close();
+    await resetTenantE2EDatabase();
+    await Promise.all([prisma.$disconnect(),runtimePrisma.$disconnect()]);
+  }
+});
