@@ -116,11 +116,32 @@ test('o cadastro mostra dados e fotos no cardápio oficial, com carrossel e nave
   expect(desktopTop.y).toBe(0);
   expect(desktopTop.gap).toBeLessThan(2);
   await page.setViewportSize({ width: 390, height: 844 });
+  // The compact layout must not keep an offscreen storefront alive while
+  // the form is edited. The actual user action opens the same live preview.
+  await expect(iframe).toHaveCount(0);
+  await page.getByRole('link', { name: 'Ver prévia do meu cardápio' }).click();
+  await expect(iframe).toHaveAttribute('sandbox', 'allow-same-origin');
+  await expect(
+    preview.getByRole('heading', { name: 'Pizzaria do Farol', exact: true }),
+  ).toBeVisible();
+  await expect(preview.getByAltText('Capa do restaurante Pizzaria do Farol')).toHaveAttribute(
+    'src',
+    /^data:image\//,
+  );
+  await expect(preview.getByAltText('Pizza do Farol', { exact: true }).first()).toHaveAttribute(
+    'src',
+    /^data:image\//,
+  );
   const mobile = await geometry();
   expect(mobile.width).toBeLessThanOrEqual(390);
   expect(mobile.gap).toBeLessThan(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
+  await page.getByRole('link', { name: 'Voltar ao cadastro' }).click();
+  await expect(iframe).toHaveCount(0);
+  await expect(page.getByLabel('Nome do restaurante')).toHaveValue('Pizzaria do Farol');
+  await expect(page.getByLabel('Tipo de restaurante')).toHaveValue('PIZZARIA');
+  await expect(page.getByLabel('Nome do produto')).toHaveValue('Pizza do Farol');
   expect(writes.filter((endpoint) => !endpoint.endsWith('/auth/refresh'))).toEqual([]);
 });

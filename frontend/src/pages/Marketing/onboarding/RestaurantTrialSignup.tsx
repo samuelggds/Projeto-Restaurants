@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { isAxiosError } from 'axios';
 import { MailCheck } from 'lucide-react';
 import { validatePassword, PRIVILEGED_PASSWORD_POLICY } from '../../../features/password-policy';
@@ -38,7 +38,22 @@ const storefronts: Partial<Record<RestaurantCategory, DemoSlug>> = {
   RESTAURANTE: 'salvia-trattoria',
 };
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+// Keep this breakpoint aligned with SignupStorefrontEditor.css. On a narrow
+// screen the full storefront sits below the form; do not create its document
+// or load its assets while the user is editing a different part of the page.
+const compactPreviewQuery = '(max-width: 47rem)';
+function listenForCompactPreview(notify: () => void) {
+  const query = window.matchMedia?.(compactPreviewQuery);
+  query?.addEventListener?.('change', notify);
+  return () => query?.removeEventListener?.('change', notify);
+}
+function isCompactPreview() {
+  return window.matchMedia?.(compactPreviewQuery)?.matches ?? false;
+}
+
 export default function RestaurantTrialSignup() {
+  const compactPreview = useSyncExternalStore(listenForCompactPreview, isCompactPreview, () => false);
+  const [previewRequested, setPreviewRequested] = useState(false);
   const menu = useSignupMenu();
   const query = new URLSearchParams(window.location.search);
   const demoModel = (query.get('modelo') || '').toUpperCase();
@@ -281,6 +296,7 @@ export default function RestaurantTrialSignup() {
   }
 
   const showPreview = registration === 'enabled' && !tracking && !receipt;
+  const mountPreview = showPreview && (!compactPreview || previewRequested);
   return (
     <main className="gx-trial">
       <header className="gx-trial__nav">
@@ -307,15 +323,33 @@ export default function RestaurantTrialSignup() {
             className="gx-trial__preview"
             aria-label="Prévia do seu cardápio"
           >
-            <SignupStorefrontPreview
-              name={restaurantName.trim() || 'Seu restaurante'}
-              category={storefront.defaults.category}
-              cover={storefront.cover}
-              logo={storefront.logo}
-              banners={storefront.banners}
-              products={menu.items.length ? menu.items : storefront.defaults.products}
-            />
-            <a className="gx-trial__preview-jump" href="#gx-trial-title">
+            {mountPreview ? (
+              <SignupStorefrontPreview
+                name={restaurantName.trim() || 'Seu restaurante'}
+                category={storefront.defaults.category}
+                cover={storefront.cover}
+                logo={storefront.logo}
+                banners={storefront.banners}
+                products={menu.items.length ? menu.items : storefront.defaults.products}
+              />
+            ) : (
+              <section className="signup-storefront-preview" aria-label="Prévia do cardápio">
+                <h2>Prévia do cardápio</h2>
+                <p>Veja como seu cardápio está ficando com os dados e fotos escolhidos.</p>
+                <button
+                  type="button"
+                  className="gx-trial__primary"
+                  onClick={() => setPreviewRequested(true)}
+                >
+                  Carregar prévia do cardápio
+                </button>
+              </section>
+            )}
+            <a
+              className="gx-trial__preview-jump"
+              href="#gx-trial-title"
+              onClick={() => setPreviewRequested(false)}
+            >
               Voltar ao cadastro
             </a>
           </aside>
@@ -397,7 +431,11 @@ export default function RestaurantTrialSignup() {
                 )}
               </p>
               <form onSubmit={confirm} aria-busy={busy}>
-                <a className="gx-trial__preview-jump" href="#gx-signup-preview">
+                <a
+                  className="gx-trial__preview-jump"
+                  href="#gx-signup-preview"
+                  onClick={() => setPreviewRequested(true)}
+                >
                   Ver prévia do meu cardápio
                 </a>
                 <fieldset disabled={busy} className="gx-trial__fields">
@@ -535,7 +573,11 @@ export default function RestaurantTrialSignup() {
               {!category && demo && (
                 <p>Você experimentou o cardápio {demo.name}. Escolha o tipo da sua loja.</p>
               )}
-              <a className="gx-trial__preview-jump" href="#gx-signup-preview">
+              <a
+                className="gx-trial__preview-jump"
+                href="#gx-signup-preview"
+                onClick={() => setPreviewRequested(true)}
+              >
                 Ver prévia do meu cardápio
               </a>
               <form onSubmit={start} aria-busy={busy}>

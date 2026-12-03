@@ -242,9 +242,13 @@ test('lê frente e verso, gera as fotos e permite trocar apenas a foto de um pro
     return json({}, 404);
   });
   await page.goto('/ativar/restaurante?modelo=pizzaria');
+  const preview = page.locator('iframe[title="Prévia do cardápio"]');
+  await expect(page.getByRole('link', { name: 'Ver prévia do meu cardápio' })).toBeVisible();
+  await expect(preview).toHaveCount(0);
   await page.getByLabel('Nome do restaurante').fill('Brasa');
   await page.getByLabel('Tipo de restaurante').selectOption('HAMBURGUERIA');
   await expect(page.getByLabel('Tipo de restaurante')).toHaveValue('HAMBURGUERIA');
+  await expect(preview).toHaveCount(0);
   await page.getByLabel('Nome do proprietário').fill('Ana Silva');
   await page.getByLabel('E-mail de acesso').fill(email);
   await page.getByLabel('WhatsApp com DDD').fill('85999990000');
@@ -271,6 +275,7 @@ test('lê frente e verso, gera as fotos e permite trocar apenas a foto de um pro
   await expect(second.getByText('Foto escolhida por você')).toBeVisible();
   await expect(first.getByText('Foto ilustrativa gerada por IA')).toBeVisible();
   await first.getByRole('spinbutton', { name: 'Preço em reais' }).fill('27.50');
+  await expect(preview).toHaveCount(0);
   await page.getByLabel('Crie sua senha').fill('Teste-Somente123!');
   await page.getByLabel(/Concordo com as condições do teste/).check();
   await page.getByRole('button', { name: 'Solicitar teste grátis' }).click();
