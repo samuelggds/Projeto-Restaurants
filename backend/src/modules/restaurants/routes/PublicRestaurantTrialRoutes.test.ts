@@ -52,6 +52,7 @@ test('cadastro aberto exige o código do titular, aceita apenas dados previstos 
   assert.equal((await post('/activate', { ...data, plan: 'GESTAO_TOTAL' })).status, 400);
   assert.equal((await post('/activate', { ...data, role: 'SUPER_ADMIN' })).status, 400);
   assert.equal((await post('/requests', { ...data, paidAt: new Date().toISOString() })).status, 400);
+  assert.equal((await post('/requests', { ...data, storefront: { banners: [] } })).status, 400);
   assert.equal((await post('/requests', { ...data, quotedTrialDays: 0 })).status, 400);
   await post('/challenge', { email });
   await post('/challenge', { email });

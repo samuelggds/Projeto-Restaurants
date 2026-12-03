@@ -5,6 +5,7 @@ import bcrypt from 'bcrypt';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { trialMenuMedia } from '../../modules/restaurants/services/trialMenuMedia.js';
+import { initialStorefronts } from '../../modules/restaurants/services/initialStorefronts.js';
 import { issueMenuSession, menuOwnerKey } from '../../modules/restaurants/services/trialSignupCredentials.js';
 import authTokenService from '../../modules/auth/services/AuthTokenService.js';
 import { cleanExpiredTrialMenuImages } from '../../modules/restaurants/services/trialSignupMenuStore.js';
@@ -60,7 +61,13 @@ test('duas contas inéditas leem suas fotos e abrem lojas mesmo com endereços s
       { name, description, category, price, imageId: generated.data.imageId },
       { name: 'Pizza artesanal', description: 'Foto da cozinha', category, price: 42, imageId: manual.data.imageId },
     ];
-    const registered = await post('requests', { email, menuToken, menuItems, restaurantName: 'Loja nova', ownerName: 'Dona da loja',
+    const storefront = { coverImageId: manual.data.imageId, logoImageId: generated.data.imageId,
+      banners: signups.length === 0 ? [
+        { title: 'Pizza da casa', highlight: 'Forno a lenha', description: 'Feita na hora', imageId: generated.data.imageId, templateIndex: 0 },
+        { title: 'Destaque da cozinha', templateIndex: 1 },
+        { title: 'Nosso salão' },
+      ] : [] };
+    const registered = await post('requests', { email, menuToken, menuItems, storefront, restaurantName: 'Loja nova', ownerName: 'Dona da loja',
       password: 'PizzaDaCasa!234', whatsapp: '11999990000', category: 'PIZZARIA', plan: 'BASICO', quotedMonthlyFee: 79.9, quotedTrialDays: 7 });
     assert.equal(registered.response.status, 201, JSON.stringify(registered.data));
     signups.push({ email, menuToken, id: registered.data.requestId, manualPhoto: manual.data.image });
@@ -76,6 +83,15 @@ test('duas contas inéditas leem suas fotos e abrem lojas mesmo com endereços s
   assert.notEqual(signups[0].manualPhoto, signups[1].manualPhoto);
   for (const {email, menuToken, manualPhoto} of signups) {
     const store = await prisma.restaurant.findUniqueOrThrow({where: {email}});
+    assert.equal(store.coverImage, manualPhoto);
+    assert.equal(store.logo, illustration);
+    const banners = await prisma.banner.findMany({where: {restaurantId: store.id}, orderBy: {position: 'asc'},
+      select: {title: true, highlight: true, description: true, image: true, position: true, active: true}});
+    assert.deepEqual(banners, email === signups[0].email ? [
+      { title: 'Pizza da casa', highlight: 'Forno a lenha', description: 'Feita na hora', image: illustration, position: 0, active: true },
+      { title: 'Destaque da cozinha', highlight: null, description: null, image: initialStorefronts.PIZZARIA.banners[1].image, position: 1, active: true },
+      { title: 'Nosso salão', highlight: null, description: null, image: manualPhoto, position: 2, active: true },
+    ] : []);
     const photos = await prisma.product.findMany({ where: { restaurantId: store.id }, select: { name: true, image: true } });
     assert.deepEqual(new Map(photos.map((row) => [row.name, row.image])), new Map([
       ['Pizza da casa', illustration],
@@ -323,6 +339,11 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
   const foreign = await post('requests', { ...payload, email: other, menuToken: otherToken });
   assert.equal(foreign.response.status, 409);
   assert.equal(foreign.data.code, 'TRIAL_MENU_IMAGE_UNAVAILABLE');
+  const otherCover = await post('requests', { ...payload, menuItems: undefined, email: other, menuToken: otherToken,
+    storefront: { coverImageId: variation.data.imageId } });
+  assert.equal(otherCover.response.status, 409);
+  assert.equal(otherCover.data.code, 'TRIAL_MENU_IMAGE_UNAVAILABLE');
+  assert.equal(await prisma.restaurantSignupRequest.count(), 0);
   assert.equal(await prisma.restaurant.count(), 0);
   assert.equal(await prisma.product.count(), 0);
   const expired = randomUUID();
@@ -330,7 +351,11 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
     VALUES (${expired}::uuid, ${menuOwnerKey(email)}, ${image}, now() - interval '1 second')`;
   assert.equal((await post('requests', { ...payload, menuItems: [{ ...product, imageId: expired }] })).response.status, 409);
   assert.equal(await cleanExpiredTrialMenuImages(), 1);
-  const consented = { ...payload, whatsappNotifications: true };
+  const cover = await prisma.trialSignupMenuAsset.create({data: {
+    id: randomUUID(), ownerKey: menuOwnerKey(email), image, expiresAt: new Date(Date.now() + 120_000),
+  }});
+  const storefront = { coverImageId: cover.id, banners: [{title: 'Boas-vindas'}] };
+  const consented = { ...payload, whatsappNotifications: true, storefront };
   const responses = await Promise.all([post('requests', consented), post('requests', consented)]);
   assert.deepEqual(responses.map((r) => r.response.status).sort(), [200, 201], JSON.stringify(responses.map((r) => r.data.error)));
   assert.equal(responses[0].data.requestId, responses[1].data.requestId);
@@ -340,13 +365,14 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
   assert.equal(request.trialDays, 15);
   assert.ok(request.whatsappConsentAt);
   assert.deepEqual(request.menuItems, payload.menuItems);
+  assert.deepEqual(request.storefront, storefront);
   assert.equal(await prisma.restaurant.count(), 0);
   assert.equal(await prisma.user.count(), 0);
   assert.equal(await prisma.subscription.count(), 0);
   await prisma.trialSignupMenuAsset.updateMany({ where: { requestId }, data: { expiresAt: new Date(0) } });
   assert.equal(await cleanExpiredTrialMenuImages(), 0);
   const kept = await prisma.trialSignupMenuAsset.findMany({ where: { requestId } });
-  assert.deepEqual(kept.map((asset) => asset.id).sort(), [first.data.imageId, variation.data.imageId].sort());
+  assert.deepEqual(kept.map((asset) => asset.id).sort(), [first.data.imageId, variation.data.imageId, cover.id].sort());
   assert.ok(kept.every((asset) => asset.image === image));
   const anotherCode = await session(email);
   const repeat = await post('requests', { ...payload, menuToken: anotherCode, plan: 'BASICO', quotedMonthlyFee: 79.9, quotedTrialDays: 7 });
@@ -356,4 +382,45 @@ test('o cadastro guarda o cardápio revisado e suas fotos até a decisão, com c
   assert.equal(repeat.data.monthlyFee, 149.9);
   assert.equal(repeat.data.trialDays, 15);
   assert.equal((await post('menu-image', { ...input, menuToken: anotherCode })).response.status, 409);
+});
+
+test('aprovação revalida as fotos da vitrine por solicitação e titular e preserva o cardápio modelo', async (t) => {
+  await resetTenantE2EDatabase();
+  const app = await startTenantTestApplication();
+  t.after(() => app.close());
+  const staff = await prisma.user.create({ data: {name: 'Superadmin', role: 'SUPER_ADMIN', email: 'revisao@example.test', password: 'fixture'} });
+  const token = authTokenService.createAccessToken(staff);
+  const owner = 'dona@example.test';
+  const logoId = randomUUID();
+  const bannerId = randomUUID();
+  const request = await prisma.restaurantSignupRequest.create({data: {
+    id: randomUUID(), email: owner, restaurantName: 'Açaí do Sul', ownerName: 'Dona', whatsapp: '11999999999',
+    category: 'ACAITERIA', plan: 'BASICO', monthlyFee: 79.9, trialDays: 7, passwordHash: 'test-only', status: 'PENDING',
+    storefront: {logoImageId: logoId, banners: [{title: 'Açaí com paçoca', imageId: bannerId}]},
+  }});
+  const approve = () => apiRequest(app.baseUrl, '/super-admin/signup-requests/' + request.id, token,
+    {method: 'PATCH', json: {decision: 'APPROVED'}});
+  const ownerKey = menuOwnerKey(owner);
+  await prisma.trialSignupMenuAsset.createMany({data: [
+    {id: logoId, ownerKey, image: 'logo', expiresAt: new Date(0), requestId: request.id},
+    {id: bannerId, ownerKey: menuOwnerKey('outra@example.test'), image: 'banner', expiresAt: new Date(0), requestId: request.id},
+  ]});
+  assert.equal((await approve()).response.status, 409);
+  assert.equal(await prisma.restaurant.count(), 0);
+  assert.equal(await prisma.user.count({where: {role: 'ADMIN'}}), 0);
+  assert.equal((await prisma.restaurantSignupRequest.findUniqueOrThrow({where: {id: request.id}})).status, 'PENDING');
+
+  await prisma.trialSignupMenuAsset.update({where: {id: bannerId}, data: {ownerKey, requestId: null}});
+  assert.equal((await approve()).response.status, 409);
+  assert.equal(await prisma.restaurant.count(), 0);
+  await prisma.trialSignupMenuAsset.update({where: {id: bannerId}, data: {requestId: request.id}});
+  const result = await approve();
+  assert.equal(result.response.status, 200, JSON.stringify(result.data));
+  const store = await prisma.restaurant.findUniqueOrThrow({where: {email: owner}});
+  assert.equal(store.logo, 'logo');
+  assert.equal(store.coverImage, initialStorefronts.ACAITERIA.coverImage);
+  assert.ok(await prisma.product.count({where: {restaurantId: store.id}}) > 0);
+  assert.equal((await prisma.banner.findFirstOrThrow({where: {restaurantId: store.id}})).image, 'banner');
+  assert.equal(await prisma.trialSignupMenuAsset.count({where: {requestId: request.id}}), 0);
+  assert.equal((await prisma.restaurantSignupRequest.findUniqueOrThrow({where: {id: request.id}})).storefront, null);
 });

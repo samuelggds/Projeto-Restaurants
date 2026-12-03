@@ -1,0 +1,624 @@
+{
+  "PIZZARIA": {
+    "logo": "/marketing-vitrines/cardapios/quatro-queijos.webp",
+    "cover": "/demo/pizza-hero.webp",
+    "banners": [
+      {
+        "title": "Qual é a pizza",
+        "highlight": "de hoje?",
+        "image": "/marketing-vitrines/cardapios/pizza.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 0,
+        "description": ""
+      },
+      {
+        "title": "Escolha o sabor",
+        "highlight": "da sua próxima fatia",
+        "image": "/demo/pizza-hero.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 1,
+        "description": ""
+      }
+    ],
+    "products": [
+      {
+        "name": "Pizza margherita",
+        "description": "Molho de tomate, muçarela e manjericão.",
+        "category": "Pizzas",
+        "price": 48.9,
+        "image": "/marketing-vitrines/cardapios/pizza.webp"
+      },
+      {
+        "name": "Calabresa com cebola",
+        "description": "Pizza com calabresa fatiada, muçarela e cebola.",
+        "category": "Pizzas",
+        "price": 46.9,
+        "image": "/marketing-vitrines/cardapios/calabresa-cebola.webp"
+      },
+      {
+        "name": "Quatro queijos",
+        "description": "Pizza gratinada com quatro queijos.",
+        "category": "Pizzas",
+        "price": 52.9,
+        "image": "/marketing-vitrines/cardapios/quatro-queijos.webp"
+      },
+      {
+        "name": "Pão de alho",
+        "description": "Pão tostado com alho e ervas.",
+        "category": "Entradas",
+        "price": 13.9,
+        "image": "/marketing-vitrines/cardapios/pao-de-alho.webp"
+      },
+      {
+        "name": "Brigadeiro de colher",
+        "description": "Doce de chocolate servido no potinho.",
+        "category": "Sobremesas",
+        "price": 9.9,
+        "image": "/demo/dessert.webp"
+      },
+      {
+        "name": "Refrigerante em lata",
+        "description": "Lata individual de 350 ml.",
+        "category": "Bebidas",
+        "price": 6,
+        "image": "/demo/soda.webp"
+      }
+    ]
+  },
+  "HAMBURGUERIA": {
+    "logo": "/marketing-vitrines/cardapios/smash-duplo.webp",
+    "cover": "/demo/burger-hero.webp",
+    "banners": [
+      {
+        "title": "Hoje é dia",
+        "highlight": "de hambúrguer",
+        "image": "/marketing-vitrines/cardapios/burger.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 0,
+        "description": ""
+      },
+      {
+        "title": "Escolha seu",
+        "highlight": "próximo burger",
+        "image": "/demo/burger-hero.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 1,
+        "description": ""
+      }
+    ],
+    "products": [
+      {
+        "name": "Hambúrguer com cheddar",
+        "description": "Hambúrguer na chapa, cheddar e pão tostado.",
+        "category": "Lanches",
+        "price": 29.9,
+        "image": "/marketing-vitrines/cardapios/burger.webp"
+      },
+      {
+        "name": "Smash duplo",
+        "description": "Dois discos de carne, cheddar e pão tostado.",
+        "category": "Lanches",
+        "price": 32.9,
+        "image": "/marketing-vitrines/cardapios/smash-duplo.webp"
+      },
+      {
+        "name": "Frango crocante",
+        "description": "Frango empanado no pão com alface e maionese.",
+        "category": "Lanches",
+        "price": 27.9,
+        "image": "/marketing-vitrines/cardapios/frango-crocante.webp"
+      },
+      {
+        "name": "Batata frita",
+        "description": "Porção de batatas fritas crocantes.",
+        "category": "Porções",
+        "price": 12.9,
+        "image": "/demo/fries.webp"
+      },
+      {
+        "name": "Refrigerante em lata",
+        "description": "Lata individual de 350 ml.",
+        "category": "Bebidas",
+        "price": 6,
+        "image": "/demo/soda.webp"
+      }
+    ]
+  },
+  "ACAITERIA": {
+    "logo": "/marketing-vitrines/cardapios/acai-pacoca.webp",
+    "cover": "/marketing-vitrines/cardapios/acai.webp",
+    "banners": [
+      {
+        "title": "Uma pausa",
+        "highlight": "para o açaí",
+        "image": "/marketing-vitrines/cardapios/acai.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 0,
+        "description": ""
+      },
+      {
+        "title": "Como vai ser",
+        "highlight": "seu açaí hoje?",
+        "image": "/marketing-vitrines/cardapios/acai-pacoca.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 1,
+        "description": ""
+      }
+    ],
+    "products": [
+      {
+        "name": "Açaí com frutas",
+        "description": "Tigela de açaí com banana, morango e granola.",
+        "category": "Açaís",
+        "price": 22.9,
+        "image": "/marketing-vitrines/cardapios/acai.webp"
+      },
+      {
+        "name": "Açaí com paçoca",
+        "description": "Açaí com paçoca de amendoim esfarelada.",
+        "category": "Açaís",
+        "price": 24.9,
+        "image": "/marketing-vitrines/cardapios/acai-pacoca.webp"
+      },
+      {
+        "name": "Creme de cupuaçu",
+        "description": "Creme gelado de cupuaçu no copo.",
+        "category": "Cremes",
+        "price": 18.9,
+        "image": "/marketing-vitrines/cardapios/creme-cupuacu.webp"
+      },
+      {
+        "name": "Vitamina de açaí",
+        "description": "Açaí batido com banana e leite.",
+        "category": "Bebidas",
+        "price": 17.9,
+        "image": "/marketing-vitrines/cardapios/vitamina-acai.webp"
+      }
+    ]
+  },
+  "RESTAURANTE": {
+    "logo": "/marketing-vitrines/cardapios/risoto-cogumelos.webp",
+    "cover": "/marketing-vitrines/cardapios/pasta.webp",
+    "banners": [
+      {
+        "title": "O que vai",
+        "highlight": "à sua mesa?",
+        "image": "/marketing-vitrines/cardapios/pasta.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 0,
+        "description": ""
+      },
+      {
+        "title": "Encontre seu",
+        "highlight": "prato favorito",
+        "image": "/marketing-vitrines/cardapios/risoto-cogumelos.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 1,
+        "description": ""
+      }
+    ],
+    "products": [
+      {
+        "name": "Tagliatelle ao ragù",
+        "description": "Massa em fitas com molho de carne.",
+        "category": "Pratos principais",
+        "price": 42,
+        "image": "/marketing-vitrines/cardapios/pasta.webp"
+      },
+      {
+        "name": "Nhoque ao sugo",
+        "description": "Nhoque de batata com molho de tomate.",
+        "category": "Pratos principais",
+        "price": 36.9,
+        "image": "/marketing-vitrines/cardapios/nhoque-sugo.webp"
+      },
+      {
+        "name": "Risoto de cogumelos",
+        "description": "Arroz arbóreo com cogumelos e parmesão.",
+        "category": "Pratos principais",
+        "price": 44.9,
+        "image": "/marketing-vitrines/cardapios/risoto-cogumelos.webp"
+      },
+      {
+        "name": "Pudim",
+        "description": "Fatia de pudim de leite com calda de caramelo.",
+        "category": "Sobremesas",
+        "price": 12.9,
+        "image": "/marketing-vitrines/cardapios/dessert.webp"
+      },
+      {
+        "name": "Refrigerante em lata",
+        "description": "Lata individual de 350 ml.",
+        "category": "Bebidas",
+        "price": 6,
+        "image": "/demo/soda.webp"
+      }
+    ]
+  },
+  "CAFETERIA": {
+    "logo": "/cardapio-inicial/espresso.webp",
+    "cover": "/cardapio-inicial/capa-cafeteria.webp",
+    "banners": [
+      {
+        "title": "Uma pausa",
+        "highlight": "para o café",
+        "image": "/cardapio-inicial/capa-cafeteria.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 0,
+        "description": ""
+      },
+      {
+        "title": "O que combina",
+        "highlight": "com a sua pausa?",
+        "image": "/cardapio-inicial/espresso.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 1,
+        "description": ""
+      }
+    ],
+    "products": [
+      {
+        "name": "Espresso",
+        "description": "Café curto servido na xícara.",
+        "category": "Cafés",
+        "price": 6,
+        "image": "/cardapio-inicial/espresso.webp"
+      },
+      {
+        "name": "Croissant",
+        "description": "Massa folhada assada e dourada.",
+        "category": "Panificação",
+        "price": 12,
+        "image": "/cardapio-inicial/croissant.webp"
+      },
+      {
+        "name": "Pudim",
+        "description": "Fatia de pudim de leite com calda de caramelo.",
+        "category": "Sobremesas",
+        "price": 12.9,
+        "image": "/marketing-vitrines/cardapios/dessert.webp"
+      },
+      {
+        "name": "Brigadeiro de colher",
+        "description": "Doce de chocolate servido no potinho.",
+        "category": "Sobremesas",
+        "price": 9.9,
+        "image": "/demo/dessert.webp"
+      }
+    ]
+  },
+  "JAPONESA": {
+    "logo": "/cardapio-inicial/maki.webp",
+    "cover": "/cardapio-inicial/capa-japonesa.webp",
+    "banners": [
+      {
+        "title": "Explore a",
+        "highlight": "cozinha japonesa",
+        "image": "/cardapio-inicial/capa-japonesa.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 0,
+        "description": ""
+      },
+      {
+        "title": "Qual é o sabor",
+        "highlight": "da sua escolha?",
+        "image": "/cardapio-inicial/nigiri.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 1,
+        "description": ""
+      }
+    ],
+    "products": [
+      {
+        "name": "Nigiri de salmão",
+        "description": "Duas unidades de salmão sobre arroz de sushi.",
+        "category": "Sushi",
+        "price": 16,
+        "image": "/cardapio-inicial/nigiri.webp"
+      },
+      {
+        "name": "Maki de salmão",
+        "description": "Quatro unidades com salmão, arroz e alga.",
+        "category": "Sushi",
+        "price": 20,
+        "image": "/cardapio-inicial/maki.webp"
+      },
+      {
+        "name": "Refrigerante em lata",
+        "description": "Lata individual de 350 ml.",
+        "category": "Bebidas",
+        "price": 6,
+        "image": "/demo/soda.webp"
+      }
+    ]
+  },
+  "CHURRASCARIA": {
+    "logo": "/cardapio-inicial/picanha.webp",
+    "cover": "/cardapio-inicial/capa-churrascaria.webp",
+    "banners": [
+      {
+        "title": "O sabor",
+        "highlight": "da brasa",
+        "image": "/cardapio-inicial/capa-churrascaria.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 0,
+        "description": ""
+      },
+      {
+        "title": "Escolha seu",
+        "highlight": "próximo pedido",
+        "image": "/cardapio-inicial/picanha.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 1,
+        "description": ""
+      }
+    ],
+    "products": [
+      {
+        "name": "Picanha fatiada",
+        "description": "Picanha grelhada e servida em fatias.",
+        "category": "Na brasa",
+        "price": 55,
+        "image": "/cardapio-inicial/picanha.webp"
+      },
+      {
+        "name": "Linguiça grelhada",
+        "description": "Porção de linguiça fatiada na brasa.",
+        "category": "Na brasa",
+        "price": 25,
+        "image": "/cardapio-inicial/linguica.webp"
+      },
+      {
+        "name": "Pão de alho",
+        "description": "Pão tostado com alho e ervas.",
+        "category": "Entradas",
+        "price": 13.9,
+        "image": "/marketing-vitrines/cardapios/pao-de-alho.webp"
+      },
+      {
+        "name": "Batata frita",
+        "description": "Porção de batatas fritas crocantes.",
+        "category": "Porções",
+        "price": 12.9,
+        "image": "/demo/fries.webp"
+      },
+      {
+        "name": "Refrigerante em lata",
+        "description": "Lata individual de 350 ml.",
+        "category": "Bebidas",
+        "price": 6,
+        "image": "/demo/soda.webp"
+      }
+    ]
+  },
+  "DOCERIA": {
+    "logo": "/demo/dessert.webp",
+    "cover": "/marketing-vitrines/cardapios/dessert.webp",
+    "banners": [
+      {
+        "title": "Qual doce",
+        "highlight": "vai ser hoje?",
+        "image": "/demo/dessert.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 0,
+        "description": ""
+      },
+      {
+        "title": "Uma pausa",
+        "highlight": "para a sobremesa",
+        "image": "/marketing-vitrines/cardapios/dessert.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 1,
+        "description": ""
+      }
+    ],
+    "products": [
+      {
+        "name": "Brigadeiro de colher",
+        "description": "Doce de chocolate servido no potinho.",
+        "category": "Sobremesas",
+        "price": 9.9,
+        "image": "/demo/dessert.webp"
+      },
+      {
+        "name": "Pudim",
+        "description": "Fatia de pudim de leite com calda de caramelo.",
+        "category": "Sobremesas",
+        "price": 12.9,
+        "image": "/marketing-vitrines/cardapios/dessert.webp"
+      },
+      {
+        "name": "Croissant",
+        "description": "Massa folhada assada e dourada.",
+        "category": "Panificação",
+        "price": 12,
+        "image": "/cardapio-inicial/croissant.webp"
+      },
+      {
+        "name": "Espresso",
+        "description": "Café curto servido na xícara.",
+        "category": "Cafés",
+        "price": 6,
+        "image": "/cardapio-inicial/espresso.webp"
+      }
+    ]
+  },
+  "LANCHONETE": {
+    "logo": "/demo/fries.webp",
+    "cover": "/demo/fries-hero.webp",
+    "banners": [
+      {
+        "title": "Chegou a hora",
+        "highlight": "do lanche",
+        "image": "/demo/burger-hero.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 0,
+        "description": ""
+      },
+      {
+        "title": "Para a sua",
+        "highlight": "fome de hoje",
+        "image": "/demo/fries-hero.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 1,
+        "description": ""
+      }
+    ],
+    "products": [
+      {
+        "name": "Hambúrguer com cheddar",
+        "description": "Hambúrguer na chapa, cheddar e pão tostado.",
+        "category": "Lanches",
+        "price": 29.9,
+        "image": "/marketing-vitrines/cardapios/burger.webp"
+      },
+      {
+        "name": "Batata frita",
+        "description": "Porção de batatas fritas crocantes.",
+        "category": "Porções",
+        "price": 12.9,
+        "image": "/demo/fries.webp"
+      },
+      {
+        "name": "Brigadeiro de colher",
+        "description": "Doce de chocolate servido no potinho.",
+        "category": "Sobremesas",
+        "price": 9.9,
+        "image": "/demo/dessert.webp"
+      },
+      {
+        "name": "Refrigerante em lata",
+        "description": "Lata individual de 350 ml.",
+        "category": "Bebidas",
+        "price": 6,
+        "image": "/demo/soda.webp"
+      }
+    ]
+  },
+  "PADARIA": {
+    "logo": "/cardapio-inicial/croissant.webp",
+    "cover": "/cardapio-inicial/capa-padaria.webp",
+    "banners": [
+      {
+        "title": "Uma visita",
+        "highlight": "à padaria",
+        "image": "/cardapio-inicial/capa-padaria.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 0,
+        "description": ""
+      },
+      {
+        "title": "Escolha o que vai",
+        "highlight": "à sua mesa",
+        "image": "/cardapio-inicial/croissant.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 1,
+        "description": ""
+      }
+    ],
+    "products": [
+      {
+        "name": "Croissant",
+        "description": "Massa folhada assada e dourada.",
+        "category": "Panificação",
+        "price": 12,
+        "image": "/cardapio-inicial/croissant.webp"
+      },
+      {
+        "name": "Pão de alho",
+        "description": "Pão tostado com alho e ervas.",
+        "category": "Entradas",
+        "price": 13.9,
+        "image": "/marketing-vitrines/cardapios/pao-de-alho.webp"
+      },
+      {
+        "name": "Espresso",
+        "description": "Café curto servido na xícara.",
+        "category": "Cafés",
+        "price": 6,
+        "image": "/cardapio-inicial/espresso.webp"
+      },
+      {
+        "name": "Pudim",
+        "description": "Fatia de pudim de leite com calda de caramelo.",
+        "category": "Sobremesas",
+        "price": 12.9,
+        "image": "/marketing-vitrines/cardapios/dessert.webp"
+      }
+    ]
+  },
+  "OUTRO": {
+    "logo": "/marketing-vitrines/cardapios/bruschetta.webp",
+    "cover": "/marketing-vitrines/hero-restaurantes-1440.webp",
+    "banners": [
+      {
+        "title": "Conheça nosso",
+        "highlight": "cardápio",
+        "image": "/marketing-vitrines/hero-restaurantes-1440.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 0,
+        "description": ""
+      },
+      {
+        "title": "Qual vai ser",
+        "highlight": "o seu pedido?",
+        "image": "/marketing-vitrines/cardapios/pasta.webp",
+        "buttonLabel": "Ver cardápio",
+        "active": true,
+        "position": 1,
+        "description": ""
+      }
+    ],
+    "products": [
+      {
+        "name": "Hambúrguer com cheddar",
+        "description": "Hambúrguer na chapa, cheddar e pão tostado.",
+        "category": "Lanches",
+        "price": 29.9,
+        "image": "/marketing-vitrines/cardapios/burger.webp"
+      },
+      {
+        "name": "Batata frita",
+        "description": "Porção de batatas fritas crocantes.",
+        "category": "Porções",
+        "price": 12.9,
+        "image": "/demo/fries.webp"
+      },
+      {
+        "name": "Pudim",
+        "description": "Fatia de pudim de leite com calda de caramelo.",
+        "category": "Sobremesas",
+        "price": 12.9,
+        "image": "/marketing-vitrines/cardapios/dessert.webp"
+      },
+      {
+        "name": "Refrigerante em lata",
+        "description": "Lata individual de 350 ml.",
+        "category": "Bebidas",
+        "price": 6,
+        "image": "/demo/soda.webp"
+      }
+    ]
+  }
+}

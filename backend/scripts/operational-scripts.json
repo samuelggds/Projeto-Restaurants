@@ -1,5 +1,7 @@
 {
   "runtime": [
+    "printSignupStorefrontCatalog.ts",
+    "signupStorefrontCatalog.test.ts",
     "provisionRuntimeRole.mjs",
     "provisionRuntimeRole.test.mjs",
     "nodeOsUserInfoFallback.cjs",

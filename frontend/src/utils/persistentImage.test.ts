@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  checkImageFile,
   createMenuReadingImage,
   createPersistentImageDataUrl,
   isPersistentImageSource,
@@ -22,6 +23,43 @@ describe('persistent image validation', () => {
   it('rejeita formato não suportado antes de ler o arquivo', async () => {
     const file = new File(['gif'], 'logo.gif', { type: 'image/gif' });
     await expect(createPersistentImageDataUrl(file)).rejects.toThrow(/JPG, PNG ou WebP/);
+  });
+
+  it.each([
+    ['prato.JPG', 'image/jpeg'], ['prato.jpeg', 'image/jpeg'],
+    ['prato.PNG', 'image/png'], ['prato.WebP', 'image/webp'],
+  ])('aceita a seleção de %s quando o navegador omite o MIME', (name, mimeType) => {
+    expect(checkImageFile(new File([], name))).toEqual({ mimeType });
+  });
+
+  it.each([
+    ['prato.webp', 'video/webm'], ['prato.jpg', 'image/svg+xml'],
+    ['prato.png', 'application/octet-stream'], ['prato.webp.svg', ''], ['jpeg', ''],
+  ])('recusa seleção com extensão ou tipo incompatível: %s %s', async (name, type) => {
+    const file = new File([], name, { type });
+    expect(checkImageFile(file).error).toMatch(/JPG, PNG ou WebP/);
+    await expect(createMenuReadingImage(file)).rejects.toThrow(/JPG, PNG ou WebP/);
+  });
+
+  it('rejeita um SVG renomeado e uma imagem sem MIME acima do limite', async () => {
+    await expect(createMenuReadingImage(new File(['<svg/>'], 'foto.webp'))).rejects.toThrow(/imagem válida/);
+    const large = new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'foto.jpeg');
+    expect(checkImageFile(large).error).toMatch(/5 MB/);
+    await expect(createPersistentImageDataUrl(large)).rejects.toThrow(/5 MB/);
+  });
+
+  it('decodifica os bytes de uma foto sem MIME antes de persistir', async () => {
+    const input = vi.fn();
+    vi.stubGlobal('Image', class {
+      onerror: (() => void) | null = null;
+      set src(value: string) {
+        input(value);
+        queueMicrotask(() => this.onerror?.());
+      }
+    });
+    await expect(createPersistentImageDataUrl(new File(['RIFF0000WEBP'], 'foto.webp')))
+      .rejects.toThrow(/imagem válida/);
+    expect(input).toHaveBeenCalledWith(expect.stringMatching(/^data:image\/webp;base64,/));
   });
 
   it('rejeita arquivo maior que 5 MB antes do processamento', async () => {

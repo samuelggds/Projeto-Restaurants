@@ -47,19 +47,64 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npx playwright test \
-            --project='${{ matrix.browser }}' \
-            e2e/browser-portable.spec.ts \
-            e2e/promotional-coupons.spec.ts \
-            e2e/marketing-landing.spec.ts \
-            e2e/restaurant-trial.spec.ts \
-            e2e/admin-welcome-video.spec.ts \
-            e2e/help-preview-scroll.spec.ts \
-            e2e/admin-billing-ux.spec.ts \
-            e2e/admin-settings-inputs.spec.ts \
-            e2e/admin-payment-connections.spec.ts \
-            --grep-invert='logo GX preserva transparência real|deslizar a prévia sem acionar os controles' \
-            2>&1 | tee "../cross-browser-${{ matrix.browser }}.log"
+          browser='${{ matrix.browser }}'
+          exclusions='logo GX preserva transparência real|deslizar a prévia sem acionar os controles'
+          portable_specs=(
+            e2e/browser-portable.spec.ts
+            e2e/promotional-coupons.spec.ts
+            e2e/marketing-landing.spec.ts
+            e2e/admin-welcome-video.spec.ts
+            e2e/help-preview-scroll.spec.ts
+            e2e/admin-billing-ux.spec.ts
+            e2e/admin-settings-inputs.spec.ts
+            e2e/admin-payment-connections.spec.ts
+          )
+          if [ "$browser" != 'webkit' ]; then
+            npx playwright test --project="$browser" \
+              "${portable_specs[@]}" e2e/restaurant-trial.spec.ts e2e/signup-storefront-preview.spec.ts \
+              --grep-invert="$exclusions" \
+              2>&1 | tee "../cross-browser-${browser}.log"
+            exit 0
+          fi
+
+          # The same WebKit commit failed twice with a closed browser/page,
+          # at different points in the signup journeys. Run these journeys in
+          # fresh processes rather than reusing a long-lived portable worker.
+          # All original tests and assertions remain mandatory; no retries.
+          export DEBUG=pw:browser
+          failures=0
+          mobile_test='lê frente e verso, gera as fotos e permite trocar apenas a foto de um produto'
+          : > ../cross-browser-webkit.log
+          run_webkit() {
+            local suite="$1"
+            shift
+            echo "::group::WebKit isolated suite: $suite"
+            echo "Memory before $suite"
+            free -m
+            if npx playwright test --project=webkit \
+              --output="test-results/portable-$suite" "$@" \
+              2>&1 | tee -a ../cross-browser-webkit.log; then
+              echo "$suite: PASS"
+            else
+              echo "$suite: FAIL"
+              failures=$((failures + 1))
+            fi
+            echo "Memory after $suite"
+            free -m
+            ps -eo pid,ppid,rss,stat,comm --sort=-rss | head -25 || true
+            (journalctl -k --no-pager -n 45 || true) | grep -Ei 'webkit|oom|segfault|killed process|memory' || true
+            echo "::endgroup::"
+          }
+
+          run_webkit general "${portable_specs[@]}" --grep-invert="$exclusions"
+          # Complementary filters cover every test in restaurant-trial.spec.ts.
+          run_webkit signup-standard e2e/restaurant-trial.spec.ts \
+            --grep-invert="$mobile_test|$exclusions"
+          run_webkit signup-mobile-photos e2e/restaurant-trial.spec.ts \
+            --grep="$mobile_test" --grep-invert="$exclusions"
+          run_webkit signup-live-preview e2e/signup-storefront-preview.spec.ts \
+            --grep-invert="$exclusions"
+          test "$failures" -eq 0
       - name: Upload browser diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

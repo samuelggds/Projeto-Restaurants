@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
+import { isSignupApiRoute } from './helpers/signupApiRoute';
+
+const externalFont = /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//;
 
 test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a aprovação', async ({
   page,
@@ -8,7 +11,8 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
   const email = 'proprietaria@example.test';
   let status: 'PENDING' | 'APPROVED' = 'PENDING';
   const requests: string[] = [];
-  await page.route('**/*', async (route) => {
+  await page.route(externalFont, (route) => route.abort());
+  await page.route(isSignupApiRoute, async (route) => {
     const req = route.request();
     if (!['xhr', 'fetch'].includes(req.resourceType())) return route.fallback();
     const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
@@ -108,7 +112,8 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
 
   const otherDevice = await browser.newContext();
   try {
-    await otherDevice.route('**/*', async (route) => {
+    await otherDevice.route(externalFont, (route) => route.abort());
+    await otherDevice.route(isSignupApiRoute, async (route) => {
       const req = route.request();
       if (!['xhr', 'fetch'].includes(req.resourceType())) return route.continue();
       const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
@@ -124,7 +129,7 @@ test('solicita o teste grátis sem cartão e recebe o prazo e o painel após a a
       return route.fulfill({ status: endpoint === '/auth/refresh' ? 401 : 404, json: {} });
     });
     const login = await otherDevice.newPage();
-    await login.goto(permanentUrl);
+    await login.goto(permanentUrl, { waitUntil: 'domcontentloaded' });
     await expect(login).toHaveURL(new URL('/padaria/admin', permanentUrl).href);
     await expect(login.getByLabel('Senha', { exact: true })).toBeVisible();
   } finally {
@@ -165,7 +170,8 @@ test('lê frente e verso, gera as fotos e permite trocar apenas a foto de um pro
   };
   let frontPhoto: string | undefined;
   const requests: string[] = [];
-  await page.route('**/*', async (route) => {
+  await page.route(externalFont, (route) => route.abort());
+  await page.route(isSignupApiRoute, async (route) => {
     const req = route.request();
     if (!['xhr', 'fetch'].includes(req.resourceType())) return route.continue();
     const endpoint = new URL(req.url()).pathname.replace(/^\/api(?=\/)/, '');
@@ -237,8 +243,13 @@ test('lê frente e verso, gera as fotos e permite trocar apenas a foto de um pro
     return json({}, 404);
   });
   await page.goto('/ativar/restaurante?modelo=pizzaria');
+  const preview = page.locator('iframe[title="Prévia do cardápio"]');
+  await expect(page.getByRole('link', { name: 'Ver prévia do meu cardápio' })).toBeVisible();
+  await expect(preview).toHaveCount(0);
   await page.getByLabel('Nome do restaurante').fill('Brasa');
   await page.getByLabel('Tipo de restaurante').selectOption('HAMBURGUERIA');
+  await expect(page.getByLabel('Tipo de restaurante')).toHaveValue('HAMBURGUERIA');
+  await expect(preview).toHaveCount(0);
   await page.getByLabel('Nome do proprietário').fill('Ana Silva');
   await page.getByLabel('E-mail de acesso').fill(email);
   await page.getByLabel('WhatsApp com DDD').fill('85999990000');
@@ -265,6 +276,7 @@ test('lê frente e verso, gera as fotos e permite trocar apenas a foto de um pro
   await expect(second.getByText('Foto escolhida por você')).toBeVisible();
   await expect(first.getByText('Foto ilustrativa gerada por IA')).toBeVisible();
   await first.getByRole('spinbutton', { name: 'Preço em reais' }).fill('27.50');
+  await expect(preview).toHaveCount(0);
   await page.getByLabel('Crie sua senha').fill('Teste-Somente123!');
   await page.getByLabel(/Concordo com as condições do teste/).check();
   await page.getByRole('button', { name: 'Solicitar teste grátis' }).click();

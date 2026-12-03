@@ -54,9 +54,11 @@ export function installReadOnlyHelpPreview(root: HTMLElement): () => void {
   }
 
   function markTree(node: Node) {
-    if (!(node instanceof Element)) return;
-    markControl(node);
-    node.querySelectorAll(controls).forEach(markControl);
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    // The signup preview may use elements from a different iframe realm.
+    const element = node as Element;
+    markControl(element);
+    element.querySelectorAll(controls).forEach(markControl);
   }
 
   markTree(root);

@@ -18,8 +18,8 @@ export const reviewedTrialItemsSchema = z.array(z.strictObject({
 })).min(1).max(MAX_SIGNUP_MENU_ITEMS);
 export type ReviewedTrialMenu = { ownerKey: string; items: z.infer<typeof reviewedTrialItemsSchema>; requestId?: string };
 
-export async function retainRequestedMenuImages(tx: Prisma.TransactionClient, requestId: string, menu: ReviewedTrialMenu) {
-  const ids = [...new Set(menu.items.flatMap((item) => item.imageId ? [item.imageId] : []))];
+export async function retainRequestedMenuImages(tx: Prisma.TransactionClient, requestId: string, menu: ReviewedTrialMenu, storefrontIds: string[] = []) {
+  const ids = [...new Set([...menu.items.flatMap((item) => item.imageId ? [item.imageId] : []), ...storefrontIds])];
   if (ids.length) {
     const updated = await tx.trialSignupMenuAsset.updateMany({
       where: { id: { in: ids }, ownerKey: menu.ownerKey, requestId: null, image: { not: null }, expiresAt: { gt: new Date() } },
@@ -120,13 +120,12 @@ export async function saveReviewedTrialMenu(tx: Prisma.TransactionClient, restau
     SELECT ${restaurantId}, p."categoryId", p.name, NULLIF(p.description, ''), p.price, a.image, 'COMPLETE', now()
     FROM jsonb_to_recordset(${JSON.stringify(products)}::jsonb)
       AS p("categoryId" integer, name text, description text, price numeric, "imageId" uuid)
-    LEFT JOIN "TrialSignupMenuAsset" a ON a.id = p."imageId" AND
+    LEFT JOIN "TrialSignupMenuAsset" a ON a.id = p."imageId" AND a."ownerKey" = ${menu.ownerKey} AND
       ${menu.requestId ? Prisma.sql`a."requestId" = ${menu.requestId}::uuid` :
-        Prisma.sql`a."requestId" IS NULL AND a."ownerKey" = ${menu.ownerKey} AND a."expiresAt" > now()`}
+        Prisma.sql`a."requestId" IS NULL AND a."expiresAt" > now()`}
     WHERE p."imageId" IS NULL OR a.image IS NOT NULL`;
   if (inserted !== products.length) throw new TrialSignupError(409, 'Uma das fotos selecionadas expirou ou não pertence a este cadastro. Remova ou gere a foto novamente.', 'TRIAL_MENU_IMAGE_UNAVAILABLE');
-  await tx.trialSignupMenuAsset.deleteMany({ where: menu.requestId
-    ? { requestId: menu.requestId } : { ownerKey: menu.ownerKey, requestId: null } });
+  if (!menu.requestId) await tx.trialSignupMenuAsset.deleteMany({ where: { ownerKey: menu.ownerKey, requestId: null } });
 }
 
 export function cleanExpiredTrialMenuImages() {

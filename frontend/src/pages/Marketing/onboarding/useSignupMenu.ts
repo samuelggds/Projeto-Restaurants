@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { isAxiosError } from 'axios';
 import {
+  checkImageFile,
   createMenuReadingImage,
   createPersistentImageDataUrl,
 } from '../../../utils/persistentImage';
@@ -67,11 +68,7 @@ export function useSignupMenu() {
 
   function addFiles(selection: File[], mode: PhotoMode) {
     setError('');
-    const valid = selection.filter(
-      (file) =>
-        ['image/png', 'image/jpeg', 'image/webp'].includes(file.type) &&
-        file.size <= 5 * 1024 * 1024,
-    );
+    const valid = selection.filter((file) => !checkImageFile(file).error);
     if (valid.length !== selection.length)
       setError('Escolha arquivos JPG, PNG ou WebP de até 5 MB cada.');
     setFiles((current) => {

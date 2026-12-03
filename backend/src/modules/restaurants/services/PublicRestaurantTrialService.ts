@@ -10,6 +10,7 @@ import { ensureDraftOwnerAvailable } from './PublicTrialMenuService.js';
 import { codeFor, expiresInMinutes, issueChallenge, issueMenuSession, menuTokenSchema,
   trialChallengeSchema, trialVerificationSchema, TrialSignupError, verifiedChallengeId, verifyMenuSession } from './trialSignupCredentials.js';
 import { reviewedTrialItemsSchema } from './trialSignupMenuStore.js';
+import { signupStorefrontSchema } from './trialSignupStorefront.js';
 
 const activationFields = {
   restaurantName: createRestaurantSchema.shape.restaurant.shape.name,
@@ -26,7 +27,8 @@ const activationFields = {
 };
 export const trialActivationSchema = z.union([
   trialVerificationSchema.extend(activationFields),
-  trialChallengeSchema.extend({ ...activationFields, menuToken: menuTokenSchema, menuItems: reviewedTrialItemsSchema.optional() }),
+  trialChallengeSchema.extend({ ...activationFields, menuToken: menuTokenSchema,
+    menuItems: reviewedTrialItemsSchema.optional(), storefront: signupStorefrontSchema.optional() }),
 ]);
 
 function verifiedRegistration(data: z.infer<typeof trialActivationSchema>) {
