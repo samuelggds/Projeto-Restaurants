@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Bike, ChartNoAxesColumnIncreasing, Headphones, Utensils } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Bike, ChartNoAxesColumnIncreasing, Headphones, Utensils, X, ZoomIn } from 'lucide-react';
 
 const roles = [
   {
@@ -28,6 +28,7 @@ const roles = [
 export function RestaurantTeamPanels() {
   const [selected, setSelected] = useState(0);
   const role = roles[selected];
+  const dialog = useRef<HTMLDialogElement>(null);
 
   return (
     <section className="gx-team" id="apresentacao" aria-labelledby="gx-team-heading">
@@ -45,15 +46,21 @@ export function RestaurantTeamPanels() {
           </div>
         </div>
         <figure id="gx-team-example" className="gx-team-example">
-          <div className="gx-team-display">
+          <button type="button" className="gx-team-display" aria-label="Ampliar painel" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
             <img key={role.image} src={`/marketing-vitrines/painel-${role.image}.webp`}
               width={role.width} height={role.height} alt={role.alt} loading="lazy" />
-          </div>
+            <ZoomIn aria-hidden="true" />
+          </button>
           <figcaption aria-live="polite" aria-atomic="true">
             <strong>{role.heading}</strong><span>{role.text}</span>
           </figcaption>
         </figure>
+        <dialog ref={dialog} aria-label={'Painel de ' + role.name} className="gx-team-dialog">
+          <button type="button" aria-label="Fechar painel" onClick={() => dialog.current?.close()}><X size={20}/></button>
+          <div><img src={`/marketing-vitrines/painel-${role.image}.webp`} alt={role.alt} loading="lazy" /></div>
+        </dialog>
       </div>
     </section>
   );
 }
+
