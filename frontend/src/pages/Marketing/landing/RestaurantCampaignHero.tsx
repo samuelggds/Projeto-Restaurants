@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
-import { MessageCircle, ReceiptText } from 'lucide-react';
+import { MessageCircle } from 'lucide-react';
 import { RESTAURANT_TRIAL_PATH } from '../marketingPaths';
+import { OrderStory } from './orderStory/OrderStory';
 import './RestaurantCampaignHero.css';
 
 const images = '/marketing-vitrines';
@@ -16,43 +17,9 @@ export function RestaurantCampaignHero({
 }) {
   return (
     <section id="inicio" className="gx-campaign-intro" aria-labelledby="gx-campaign-title">
-      <div className="gx-campaign-cover">
-        <picture className="gx-campaign-cover-photo">
-          <source
-            media="(max-width: 760px)"
-            srcSet={`${images}/hero-restaurantes-mobile-640.webp 640w, ${images}/hero-restaurantes-mobile-1000.webp 1000w`}
-            sizes="100vw"
-          />
-          <img
-            src={`${images}/hero-restaurantes-1440.webp`}
-            srcSet={`${images}/hero-restaurantes-800.webp 800w, ${images}/hero-restaurantes-1440.webp 1440w, ${images}/hero-restaurantes-1983.webp 1983w`}
-            sizes="92vw"
-            alt="Pizza, hambúrguer, açaí e um prato feito brasileiro."
-            width="1983"
-            height="793"
-            fetchPriority="high"
-          />
-        </picture>
-        <div className="gx-campaign-cover-inner">
-          <div className="gx-campaign-pitch">
-            <h1 id="gx-campaign-title">
-              Seu restaurante,<br /><em>com a sua cara.</em>
-            </h1>
-            <p>
-              Venda pelo seu próprio cardápio digital e acompanhe os pedidos do salão,
-              da retirada e do delivery em um só painel.
-            </p>
-            <div className="gx-campaign-actions">
-              <a className="gx-campaign-primary" href={RESTAURANT_TRIAL_PATH}>Solicitar teste grátis</a>
-              {showcase && <a className="gx-campaign-secondary" href="#vitrines">Testar os cardápios</a>}
-            </div>
-            <a className="gx-campaign-tracking" href={RESTAURANT_TRIAL_PATH + '?acompanhar=1'}>Acompanhar solicitação</a>
-          </div>
-          <div className="gx-campaign-ticket" aria-hidden="true">
-            <ReceiptText size={21} />
-            <div><small>Delivery · Pedido #601</small><strong>Pedido recebido!</strong></div>
-          </div>
-        </div>
+      <OrderStory />
+      <div className="gx-campaign-tracking">
+        <a href={RESTAURANT_TRIAL_PATH + '?acompanhar=1'}>Acompanhar solicitação</a>
       </div>
       {showcase}
       {children && (
@@ -84,3 +51,4 @@ export function RestaurantCampaignHero({
     </section>
   );
 }
+

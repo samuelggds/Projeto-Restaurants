@@ -109,11 +109,11 @@ for (const viewport of [
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
     await expect(page.locator('header').first()).toContainText('Gastro');
     await expect(page.getByRole('heading', { level: 1 })).toContainText(
-      'Seu restaurante',
+      'Do pedido',
     );
 
-    const heroImage = page.getByRole('img', { name: 'Pizza, hambúrguer, açaí e um prato feito brasileiro.' });
-    await expect(heroImage).toBeVisible();
+    await expect(page.locator('.gxos-stack .gxos-slice')).toHaveCount(6);
+    await expect(page.getByRole('button', { name: 'Ver em ação', exact: true })).toBeInViewport();
 
     const showcases = page.locator('#vitrines');
     const registration = showcases.getByRole('link', { name: 'Solicitar teste grátis', exact: true });
@@ -153,14 +153,14 @@ test('aviso das quatro vitrines abre o cadastro sem exigir que o cliente teste u
   await expect(page.getByRole('textbox', { name: 'Nome do restaurante' })).toBeVisible();
 });
 
-test('formulário comercial está disponível imediatamente na capa', async ({ page }) => {
+test('capa dá acesso ao formulário comercial e ao cadastro', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/');
   const hero = page.locator('#inicio');
   const form = hero.getByRole('form', { name: 'Contato comercial' });
   await expect(form).toBeVisible();
   await expect(page.getByRole('form', { name: 'Contato comercial' })).toHaveCount(1);
-  await expect(hero.getByText('Pedido recebido!')).toBeVisible();
+  await expect(hero.getByText('Novo pedido', { exact: true })).toBeVisible();
   await expect(hero.locator('.gx-campaign-cover').getByRole('link', { name: 'Solicitar teste grátis', exact: true }))
     .toHaveAttribute('href', '/ativar/restaurante');
   await expect(page.locator('header .brand-name')).toContainText('Gastro');
@@ -195,6 +195,8 @@ test('menu mobile representa a navegação comercial atual', async ({ page }) =>
 test('planos utilizam catálogo público real e levam ao cadastro do plano escolhido',async ({page})=>{
  await page.goto('/');
  const section=page.locator('#planos');
+ await expect(section.getByRole('heading', { name: /Planos e mensalidades/ })).toBeVisible();
+ await expect(section.getByText('/mês', { exact: true })).toHaveCount(2);
  await expect(section.getByRole('heading',{name:'Entrada'})).toBeVisible();
  await expect(section.getByRole('heading',{name:'Avançado'})).toBeVisible();
  await expect(section.getByRole('heading',{name:'Gestão Total'})).toHaveCount(0);
@@ -215,6 +217,37 @@ test('galeria, implantação e benefícios aprovados são exibidos',async ({page
  await expect(page.locator('#como-funciona')).toContainText('deixar tudo pronto');
  await expect(page.locator('#plataforma')).toBeVisible();
  await expect(page.locator('.official-gx').first()).toBeVisible();
+});
+
+test('a jornada conserva as escolhas e o valor no percurso de ida e volta', async ({ page }) => {
+  await page.goto('/');
+  const story = page.locator('.gx-order-story');
+  await story.getByRole('button', { name: 'Role para explorar' }).click();
+  await story.getByRole('checkbox', { name: /Bacon extra/ }).check();
+  await story.getByRole('checkbox', { name: 'Sem cebola' }).check();
+  await story.getByRole('button', { name: /Fazer pedido.*33,90/ }).click();
+  const receipt = story.getByRole('group', { name: 'Comanda simulada' });
+  await expect(receipt.getByText('Sem cebola')).toBeVisible();
+  await expect(receipt.getByText(/Bacon extra/)).toBeVisible();
+  await expect(receipt).toContainText('33,90');
+  await expect(receipt.getByText('Preparo padrão')).toHaveCount(0);
+  await story.getByRole('button', { name: 'Marcar como pronto' }).click();
+  await expect(story.getByText('Pedido entregue')).toBeVisible();
+  await story.getByRole('button', { name: 'Cardápio', exact: true }).click();
+  await expect(story.getByRole('checkbox', { name: 'Sem cebola' })).toBeChecked();
+});
+
+test('redução de movimento permite navegar pelas etapas no celular', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const story = page.locator('.gx-order-story');
+  await story.getByRole('button', { name: 'Ver em ação', exact: true }).click();
+  await expect(story.getByRole('button', { name: /Fazer pedido.*29,90/ })).toBeInViewport();
+  await story.getByRole('button', { name: 'Cozinha', exact: true }).click();
+  await expect(story.getByRole('button', { name: 'Marcar como pronto' })).toBeInViewport();
+  await story.getByRole('button', { name: 'Entrega', exact: true }).click();
+  await expect(story.getByText('Pedido entregue')).toBeInViewport();
 });
 
 const featuredStoreProducts = [
@@ -580,3 +613,4 @@ test('rodapé aponta para domínio oficial e páginas jurídicas existentes', as
     }
   }
 });
+

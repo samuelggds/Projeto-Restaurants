@@ -29,8 +29,8 @@
 
 .gx-campaign #como-funciona,
 .gx-campaign #duvidas {
-  color: #291322;
-  background: #fff6e2;
+  color: #211d19;
+  background: #fffbf5;
 }
 .gx-campaign :is(#como-funciona, #duvidas) .section-desc { color: #644b51; }
 
@@ -54,7 +54,7 @@
   border-radius: 0;
   border-top: 1px solid #bfa99e;
   background: transparent;
-  color: #291322;
+  color: #211d19;
   box-shadow: none;
   transform: none;
 }
@@ -72,8 +72,8 @@
 .gx-campaign #como-funciona .step-card p { color: #5d454d; font-size: 1rem; line-height: 1.55; }
 
 .gx-campaign #planos {
-  background: #291322;
-  color: #fff6e2;
+  background: #211d19;
+  color: #fffbf5;
 }
 .gx-campaign #planos .section-center { text-align: start; }
 .gx-campaign #planos .section-desc,
@@ -93,11 +93,11 @@
   padding: clamp(1.5rem, 3.2vw, 2.65rem);
   border: 0;
   border-radius: 1.3rem;
-  background: #ffe777;
-  color: #291322;
+  background: #ffffff;
+  color: #211d19;
   box-shadow: none;
 }
-.gx-campaign #planos .price-card.featured { background: #ff8059; }
+.gx-campaign #planos .price-card.featured { background: #fff0de; }
 .gx-campaign #planos .price-card,
 .gx-campaign #planos .price-card:hover { transform: none; }
 .gx-campaign #planos .plan-heading {
@@ -125,9 +125,9 @@
   font-size: .875rem;
   line-height: 1.15;
 }
-.gx-campaign #planos .price { gap: .4rem; margin: 1.2rem 0 .7rem; }
+.gx-campaign #planos .price { display:flex; flex-wrap:wrap; align-items:baseline; gap: .4rem; margin: 1.2rem 0 .7rem; }
 .gx-campaign #planos .price strong {
-  font-size: clamp(2.65rem, 4.5vw, 4.6rem);
+  font-size: clamp(2rem, 4.5vw, 4.6rem);
   font-weight: 780;
   line-height: 1;
   letter-spacing: -.068em;
@@ -171,9 +171,9 @@
   margin-top: auto;
   width: 100%;
   min-height: 3rem;
-  border: 2px solid #291322;
-  border-radius: .65rem;
-  background: #291322;
+  border: 2px solid #211d19;
+  border-radius: 2rem;
+  background: #211d19;
   box-shadow: none;
   color: #fff8e8;
   font-size: 1rem;
@@ -184,17 +184,17 @@
 .gx-campaign #duvidas .faq-grid { gap: clamp(2rem, 5vw, 4rem); }
 .gx-campaign #duvidas .faq-list details { border-color: #bfa99e; padding: 0; }
 .gx-campaign #duvidas .faq-list details:first-child { border-top: 1px solid #bfa99e; }
-.gx-campaign #duvidas summary { padding: 1.15rem 0; color: #291322; font-size: 1.12rem; line-height: 1.35; }
+.gx-campaign #duvidas summary { padding: 1.15rem 0; color: #211d19; font-size: 1.12rem; line-height: 1.35; }
 .gx-campaign #duvidas summary::after { color: #703346; font-size: 1.7rem; line-height: 1; }
 .gx-campaign #duvidas details p { margin: -.15rem 1.4rem 1.25rem 0; color: #5f434d; font-size: 1rem; }
 
-.gx-campaign #fale-com-a-gente { padding: clamp(2.8rem, 5.5vw, 5rem) 0; background: #ffe777; color: #291322; }
+.gx-campaign #fale-com-a-gente { padding: clamp(2.8rem, 5.5vw, 5rem) 0; background: #ffe777; color: #211d19; }
 .gx-campaign #fale-com-a-gente h2 { max-width: 24ch; font-size: clamp(2.1rem, 3.7vw, 3.5rem); line-height: 1.05; letter-spacing: -.045em; }
 .gx-campaign #fale-com-a-gente p { color: #51323c; font-size: 1.06rem; }
-.gx-campaign #fale-com-a-gente .light-btn { min-height: 3rem; background: #291322; border-color: #291322; color: #fff6e2; font-size: 1rem; }
-.gx-campaign footer.footer { padding-block: 3.5rem 1.5rem; background: #291322; color: #fff6e2; }
+.gx-campaign #fale-com-a-gente .light-btn { min-height: 3rem; background: #211d19; border-color: #211d19; color: #fffbf5; font-size: 1rem; }
+.gx-campaign footer.footer { padding-block: 3.5rem 1.5rem; background: #211d19; color: #fffbf5; }
 .gx-campaign footer.footer .brand-name span { color: #ffab89; }
-.gx-campaign footer.footer .footer-links h4 { color: #fff6e2; font-size: 1rem; }
+.gx-campaign footer.footer .footer-links h4 { color: #fffbf5; font-size: 1rem; }
 .gx-campaign footer.footer .footer-desc,
 .gx-campaign footer.footer .footer-links a,
 .gx-campaign footer.footer .footer-bottom { color: #e3cbd2; font-size: .95rem; }
@@ -209,3 +209,9 @@
   .gx-campaign #planos #gx-pricing-root > .price-grid { grid-template-columns: minmax(0, 1fr); }
   .gx-campaign #fale-com-a-gente .bottom-row { align-items: start; flex-direction: column; gap: 1.25rem; }
 }
+
+.gx-campaign #planos .price-card .price strong { color:#211d19; }
+.gx-campaign #planos .price-card.featured > a { background:#d24005; border-color:#d24005; color:white; }
+.gx-campaign #planos .price-card.featured > a:hover { background:#ad3002; border-color:#ad3002; }
+.gx-campaign #planos .price-card .plan-features svg { color:#ce4409; }
+

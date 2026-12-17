@@ -6,24 +6,7 @@ import { RestaurantTrialLink } from './storefrontDemo/RestaurantTrialLink';
 import './StorefrontShowcase.css';
 
 const storefronts = Object.values(demoStores);
-const directory = '/marketing-vitrines';
-const previewSizes = '(max-width: 640px) 43vw, (max-width: 1200px) 22vw, 260px';
 const storefrontPreview = '/help-preview.html?view=storefront';
-
-function CardImage({ slug }: { slug: DemoSlug }) {
-  return (
-    <img
-      src={`${directory}/${slug}-480.webp`}
-      srcSet={`${directory}/${slug}-480.webp 480w, ${directory}/${slug}.webp 828w`}
-      sizes={previewSizes}
-      alt=""
-      width={828}
-      height={1700}
-      loading="lazy"
-      decoding="async"
-    />
-  );
-}
 
 export function StorefrontShowcase() {
   const [selected, setSelected] = useState<DemoSlug | null>(null);
@@ -56,7 +39,7 @@ export function StorefrontShowcase() {
     <section className="gx-storefronts" id="vitrines" aria-labelledby={headingId}>
       <div className="gx-storefronts__inner">
         <div className="gx-storefronts__header">
-          <h2 id={headingId}>Quatro cozinhas, <em>quatro cardápios.</em></h2>
+          <h2 id={headingId}>Cardápios <em>em ação.</em></h2>
           <p>Escolha um cardápio e experimente fazer um pedido, da sacola à entrega. As quatro vitrines usam dados fictícios.</p>
         </div>
         <div className="gx-storefronts__signup">
@@ -78,11 +61,10 @@ export function StorefrontShowcase() {
                 onClick={(event) => openStore(store.slug, event.currentTarget)}
               >
                 <span className="gx-storefronts__stage" aria-hidden="true">
-                  <span className="gx-storefronts__device"><CardImage slug={store.slug} /></span>
-                  <span className="gx-storefronts__banner"><CardImage slug={store.slug} /></span>
+                  <img src={store.cover} alt="" width="860" height="573" loading="lazy" decoding="async" />
                 </span>
                 <span className="gx-storefronts__caption">
-                  <span><strong>{store.category}</strong><small>{store.name}</small></span>
+                  <span><small>{store.category}</small><strong>{store.name}</strong></span>
                   <span className="gx-storefronts__expand"><Expand size={17} aria-hidden="true" /></span>
                 </span>
               </button>
@@ -146,3 +128,4 @@ export function StorefrontShowcase() {
     </section>
   );
 }
+
