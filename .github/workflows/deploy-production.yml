@@ -16,23 +16,23 @@ concurrency:
   group: production-deploy
   cancel-in-progress: false
 
-permissions:
-  contents: read
-  actions: read
-  attestations: read
-  id-token: write
+permissions: {}
 
 jobs:
-  deploy:
-    name: Deploy approved immutable release to Lightsail
-    if: ${{ vars.PRODUCTION_DEPLOY_ENABLED == 'true' }}
+  verify:
+    name: Verify approved release and image attestations
+    if: ${{ github.ref == 'refs/heads/main' && vars.PRODUCTION_DEPLOY_ENABLED == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment: production
-    env:
-      APP_DIR: /opt/gastronexa
-      DEPLOY_USER: gastronexa-deploy
-
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+      packages: read
+    outputs:
+      sha: ${{ steps.manifest.outputs.sha }}
+      backend_digest: ${{ steps.manifest.outputs.backend_digest }}
+      frontend_digest: ${{ steps.manifest.outputs.frontend_digest }}
     steps:
       - name: Resolve and validate exact production release run
         id: release
@@ -130,13 +130,56 @@ jobs:
           test "$(sha256sum "$RUNNER_TEMP/release/$frontend_sbom_file" | awk '{print $1}')" = "$frontend_sbom_sha"
 
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "backend=$backend" >> "$GITHUB_OUTPUT"
-          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+          echo "backend_digest=$backend_digest" >> "$GITHUB_OUTPUT"
+          echo "frontend_digest=$frontend_digest" >> "$GITHUB_OUTPUT"
 
-      - name: Refuse stale release reruns
+      - name: Verify release provenance before production access
         env:
           GH_TOKEN: ${{ github.token }}
           DEPLOY_SHA: ${{ steps.manifest.outputs.sha }}
+          BACKEND_IMAGE: ghcr.io/${{ github.repository_owner }}/gastronexa-backend@${{ steps.manifest.outputs.backend_digest }}
+          FRONTEND_IMAGE: ghcr.io/${{ github.repository_owner }}/gastronexa-frontend@${{ steps.manifest.outputs.frontend_digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_REPOSITORY_OWNER" --password-stdin >/dev/null
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          for image in "$BACKEND_IMAGE" "$FRONTEND_IMAGE"; do
+            gh attestation verify "oci://${image}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --bundle-from-oci \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-production-images.yml" \
+              --source-ref 'refs/heads/main' \
+              --source-digest "$DEPLOY_SHA" \
+              --deny-self-hosted-runners
+          done
+
+      - name: Remove temporary release files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/release.zip"
+          rm -rf "$RUNNER_TEMP/release"
+
+  deploy:
+    name: Deploy approved immutable release to Lightsail
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    env:
+      APP_DIR: /opt/gastronexa
+      DEPLOY_USER: gastronexa-deploy
+      DEPLOY_SHA: ${{ needs.verify.outputs.sha }}
+      BACKEND_IMAGE: ghcr.io/${{ github.repository_owner }}/gastronexa-backend@${{ needs.verify.outputs.backend_digest }}
+      FRONTEND_IMAGE: ghcr.io/${{ github.repository_owner }}/gastronexa-frontend@${{ needs.verify.outputs.frontend_digest }}
+    steps:
+      - name: Refuse stale release reruns
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -148,7 +191,7 @@ jobs:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ steps.manifest.outputs.sha }}
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
 
       - name: Validate deployment inputs
@@ -158,8 +201,6 @@ jobs:
           TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
           LIGHTSAIL_SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
           LIGHTSAIL_KNOWN_HOSTS: ${{ secrets.LIGHTSAIL_KNOWN_HOSTS }}
-          GHCR_READ_USERNAME: ${{ secrets.GHCR_READ_USERNAME }}
-          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
         run: |
           set -euo pipefail
           test -n "$TAILSCALE_PROD_HOST"
@@ -167,32 +208,7 @@ jobs:
           test -n "$TS_AUDIENCE"
           test -n "$LIGHTSAIL_SSH_KEY"
           test -n "$LIGHTSAIL_KNOWN_HOSTS"
-          test -n "$GHCR_READ_USERNAME"
-          test -n "$GHCR_READ_TOKEN"
           [[ "$TAILSCALE_PROD_HOST" =~ ^100\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]]
-
-      - name: Verify release provenance before production access
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GHCR_READ_USERNAME: ${{ secrets.GHCR_READ_USERNAME }}
-          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
-          DEPLOY_SHA: ${{ steps.manifest.outputs.sha }}
-          BACKEND_IMAGE: ${{ steps.manifest.outputs.backend }}
-          FRONTEND_IMAGE: ${{ steps.manifest.outputs.frontend }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          printf '%s' "$GHCR_READ_TOKEN" | docker login ghcr.io -u "$GHCR_READ_USERNAME" --password-stdin >/dev/null
-          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          for image in "$BACKEND_IMAGE" "$FRONTEND_IMAGE"; do
-            gh attestation verify "oci://${image}" \
-              --repo "$GITHUB_REPOSITORY" \
-              --bundle-from-oci \
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-production-images.yml" \
-              --source-ref 'refs/heads/main' \
-              --source-digest "$DEPLOY_SHA" \
-              --deny-self-hosted-runners
-          done
 
       - name: Connect runner to production tailnet with GitHub OIDC
         uses: tailscale/github-action@780049a30b6ff5c378a9e7b389d15ece7a204888 # v4.1.3
@@ -223,26 +239,24 @@ jobs:
       - name: Authenticate production host through restricted deploy account
         env:
           TAILSCALE_PROD_HOST: ${{ secrets.TAILSCALE_PROD_HOST }}
-          GHCR_READ_USERNAME: ${{ secrets.GHCR_READ_USERNAME }}
-          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+          GHCR_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GHCR_READ_USERNAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]
-          printf '%s' "$GHCR_READ_TOKEN" | ssh \
+          # The dispatcher can be github-actions[bot]. Use the registry owner
+          # for the restricted SSH command, just as in the verification job.
+          [[ "$GITHUB_REPOSITORY_OWNER" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]
+          printf '%s' "$GHCR_TOKEN" | ssh \
             -i ~/.ssh/gastronexa-prod \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o HostKeyAlias=gastronexa-prod-tailscale \
             -o ConnectTimeout=15 \
             "$DEPLOY_USER@$TAILSCALE_PROD_HOST" \
-            "registry-login $GHCR_READ_USERNAME"
+            "registry-login $GITHUB_REPOSITORY_OWNER"
 
       - name: Deploy exact scanned and attested image digests through restricted controller
         env:
           TAILSCALE_PROD_HOST: ${{ secrets.TAILSCALE_PROD_HOST }}
-          DEPLOY_SHA: ${{ steps.manifest.outputs.sha }}
-          BACKEND_IMAGE: ${{ steps.manifest.outputs.backend }}
-          FRONTEND_IMAGE: ${{ steps.manifest.outputs.frontend }}
         shell: bash
         run: |
           set -euo pipefail
@@ -273,10 +287,6 @@ jobs:
           node scripts/verifyPublishedStorefront.mjs "$APP_URL"
 
       - name: Write deployment evidence summary
-        env:
-          DEPLOY_SHA: ${{ steps.manifest.outputs.sha }}
-          BACKEND_IMAGE: ${{ steps.manifest.outputs.backend }}
-          FRONTEND_IMAGE: ${{ steps.manifest.outputs.frontend }}
         shell: bash
         run: |
           {
@@ -303,5 +313,4 @@ jobs:
             -o ConnectTimeout=15 \
               "$DEPLOY_USER@$TAILSCALE_PROD_HOST" 'registry-logout' >/dev/null 2>&1 || true
           fi
-          rm -f ~/.ssh/gastronexa-prod "$RUNNER_TEMP/release.zip"
-          rm -rf "$RUNNER_TEMP/release"
+          rm -f ~/.ssh/gastronexa-prod
