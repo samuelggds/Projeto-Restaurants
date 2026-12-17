@@ -76,7 +76,7 @@ Nunca use credenciais de produção para esses ensaios.
 1. Atualizar o ruleset real da `main` com os cinco checks acima. Verificar novamente via GitHub API/UI depois da alteração.
 2. Configurar as variables públicas usadas no build: `PRODUCTION_APP_URL`, `PRODUCTION_API_URL`, `PRODUCTION_VITE_MAP_TILE_URL` e, quando aplicável, attribution/Google/Sentry.
 3. Garantir permissão `packages:write` do workflow de release e acesso ao GHCR para o repositório.
-4. Criar credenciais **somente de leitura de packages** para o host: `GHCR_READ_USERNAME` e `GHCR_READ_TOKEN`, além dos segredos SSH já usados.
+4. Garantir que este repositório tenha acesso de leitura às duas imagens no GHCR. O deploy usa `github.token` com `packages: read` em dois jobs. O primeiro confere o manifesto e as assinaturas antes da aprovação. O segundo confirma novamente a ponta da `main` e envia seu próprio token temporário por stdin via SSH para `registry-login` na conta restrita do Lightsail. O logout é solicitado na limpeza. Os segredos `GHCR_READ_USERNAME` e `GHCR_READ_TOKEN` deixam de ser necessários para esse fluxo.
 5. Revisar o environment `production` e adicionar aprovação manual se essa for a política operacional desejada.
 6. Manter `PRODUCTION_DEPLOY_ENABLED=false` até os itens acima estarem confirmados.
 7. Configurar credenciais oficiais de sandbox somente no environment/workflow de homologação de pagamentos; nunca reutilizar credenciais reais.
