@@ -112,7 +112,7 @@
     width: min(57vw, 30.5svh);
   }
   .gx-order-story .gxos-glow {
-    background: radial-gradient(ellipse 79% 38% at 55% 70%, #ffd3a2a1, transparent 85%);
+    background: var(--paper) radial-gradient(ellipse 79% 38% at 55% 70%, #ffd3a2a1, transparent 85%);
   }
   .gx-order-story .gxos-order {
     top: 17%;
@@ -361,7 +361,8 @@
   }
 }
 
-@media (max-width: 700px) and (orientation: portrait), (max-width: 900px) and (orientation: portrait) {
+@media (max-width: 700px) and (orientation: portrait),
+  (max-width: 900px) and (orientation: portrait) {
   .gx-order-story .gxos-copy p,
   .gx-order-story .gxos-copy h2,
   .gx-order-story .gxos-intro h2 {

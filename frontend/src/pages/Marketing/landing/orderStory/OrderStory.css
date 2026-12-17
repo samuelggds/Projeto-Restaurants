@@ -132,8 +132,7 @@
   top: 0;
   overflow: hidden;
   isolation: isolate;
-  --shade: var(--paper);
-  background: var(--shade);
+  background: #ffefde;
 }
 .gx-order-story .gxos-glow,
 .gx-order-story .gxos-orbit,
@@ -143,11 +142,16 @@
   inset: 0;
 }
 .gx-order-story .gxos-glow {
-  background: radial-gradient(ellipse 49% 62% at 78% 62%, #ffdaae8c, transparent 85%);
+  background: var(--paper) radial-gradient(ellipse 49% 62% at 78% 62%, #ffdaae8c, transparent 85%);
 }
 .gx-order-story .gxos-wipe {
-  background: radial-gradient(ellipse at 72% 48%, #40362e, #201d1b 64%);
-  clip-path: circle(0 at 75% 50%);
+  inset: 50% auto auto 75%;
+  height: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, #40362e, #201d1b 64%);
+  transform: translate(-50%, -50%) scale(0);
+  will-change: transform;
 }
 .gx-order-story .gxos-orbit {
   opacity: 0;
@@ -376,6 +380,10 @@
   aspect-ratio: 2.1;
   border-radius: 82% 40% 80% 55%;
 }
+.gx-order-story .gxos-resting .gxos-slice div,
+.gx-order-story .gxos-resting .gxos-spice {
+  animation-play-state: paused;
+}
 @keyframes gx-order-drift {
   to {
     translate: 1px -10px;
@@ -494,6 +502,7 @@
   position: absolute;
   bottom: 0;
   left: 0;
+  transform-origin: left;
   border-radius: 3px;
 }
 .gx-order-story .gxos-device,
@@ -784,6 +793,8 @@
   left: 75%;
 }
 .gx-order-story .gxos-rider {
+  top: 0;
+  left: 0;
   width: 15%;
   background: var(--orange);
   border: 4px solid white;
