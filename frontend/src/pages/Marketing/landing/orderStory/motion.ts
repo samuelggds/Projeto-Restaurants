@@ -1,3 +1,5 @@
+import { followScroll } from './followScroll';
+
 // Only animate elements inside this mounted journey. Never intercept native scrolling.
 export function mountOrderStory(story: HTMLElement) {
   const $ = (selector: string) => story.querySelector<HTMLElement>(selector)!;
@@ -10,6 +12,7 @@ export function mountOrderStory(story: HTMLElement) {
     phone = $('.gxos-device'),
     target = $('.gxos-product');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const touch = matchMedia('(pointer: coarse)');
   const portrait = matchMedia('(max-width:700px),(max-width:900px) and (orientation:portrait)');
   const compact = matchMedia('(orientation:landscape) and (max-height:580px)');
   const hero = $('.gxos-hero'),
@@ -19,6 +22,7 @@ export function mountOrderStory(story: HTMLElement) {
   const printer = $('.gxos-printer'),
     receipt = $('.gxos-paper'),
     map = $('.gxos-map'),
+    mapInside = $('.gxos-map-inside'),
     courier = $('.gxos-rider'),
     route = story.querySelector<SVGPathElement>('#gx-order-route')!;
   const routeLength = route.getTotalLength();
@@ -39,8 +43,6 @@ export function mountOrderStory(story: HTMLElement) {
   const mix = (a: number, b: number, t: number) => a + (b - a) * t;
   const ease = (x: number) => x * x * (3 - 2 * x);
   const ramp = (a: number, b: number, v: number) => ease(clamp((v - a) / (b - a)));
-  const color = (a: number[], b: number[], k: number) =>
-    'rgb(' + a.map((n, i) => Math.round(mix(n, b[i], k))).join(' ') + ')';
   const transform = (node: HTMLElement, v: string) => {
     node.style.transform = v;
   };
@@ -110,7 +112,8 @@ export function mountOrderStory(story: HTMLElement) {
     [79, 107, 2.1, 62],
     [99, 73, 2.5, 7],
   ];
-  const extras = [...spiceList, ...seeds.map((x) => [-1, ...x, 0])].map(([sprite, x, y, w, r, blur], idx) => {
+  const decorations = [...spiceList, ...seeds.map((x) => [-1, ...x, 0])];
+  decorations.forEach(([sprite, x, y, w, r, blur], idx) => {
     const el = tags(sprite < 0 ? 'seed' : 'spice', garnish);
     Object.assign(el.style, {
       left: x + '%',
@@ -121,7 +124,6 @@ export function mountOrderStory(story: HTMLElement) {
       filter: blur ? 'blur(' + blur + 'px)' : 'none',
     });
     el.style.setProperty('--delay', -1.47 * idx + 's');
-    return { el, x, y };
   });
   let height = 0,
     travel = 0,
@@ -132,7 +134,10 @@ export function mountOrderStory(story: HTMLElement) {
     flightY = 0,
     ratio = 1,
     storyTop = 0,
-    sceneWidth = 0;
+    sceneWidth = 0,
+    mapSize = 0,
+    wipeScale = 0,
+    lastStep = -1;
   let stopDims: number[][] = [];
   const chapters = [0, 1.06, 2.09, 3.43];
   const end = 3.55;
@@ -140,6 +145,10 @@ export function mountOrderStory(story: HTMLElement) {
     height = stage.offsetHeight;
     storyTop = story.getBoundingClientRect().top + window.scrollY;
     sceneWidth = scene.clientWidth;
+    mapSize = mapInside.clientWidth;
+    lastStep = -1;
+    // CSS circle percentages use the normalised diagonal. The disc is one stage height wide.
+    wipeScale = (1.15 * Math.SQRT2 * Math.hypot(stage.clientWidth, height)) / height;
     travel = story.offsetHeight - height;
     unit = Math.max(1, travel / end);
     small = portrait.matches && !compact.matches;
@@ -161,6 +170,7 @@ export function mountOrderStory(story: HTMLElement) {
     flightY = phoneCenter.y - phone.offsetHeight / 2 + dy + target.offsetHeight / 2 - foodCenter.y;
     ratio = Math.min(target.offsetWidth * 0.87, target.offsetHeight * 1.08) / foodSize;
     stopDims = stops.map((b) => [b.offsetLeft, b.offsetWidth]);
+    stopsLine.style.width = Math.max(1, stopDims[0][1]) + 'px';
   }
   function drawBurger(t: number) {
     const pack = ramp(0, 0.55, t),
@@ -203,22 +213,21 @@ export function mountOrderStory(story: HTMLElement) {
     }
     show(food, 1 - ramp(1.27, 1.44, t));
     show(garnish, alive);
-    if (alive > 0)
-      for (const { el, x, y } of extras)
-        transform(
-          el,
-          'translate(' +
-            (x - 50) * (1 - alive) * 0.007 * foodSize +
-            'px,' +
-            (y - 50) * (1 - alive) * 0.008 * foodSize +
-            'px)',
-        );
+    // Fan out the decorations as one layer instead of moving every seed individually.
+    transform(garnish, `scale(${1 + (1 - alive) * 0.55}, ${1 + (1 - alive) * 0.65})`);
     show(shadow, 1 - fly);
-    transform(shadow, 'translateY(' + -pack * 0.21 * foodSize + 'px) scale(' + (1 - 0.4 * pack) + ')');
+    transform(
+      shadow,
+      'translateY(' + -pack * 0.21 * foodSize + 'px) scale(' + (1 - 0.4 * pack) + ')',
+    );
     for (const [index, n] of [order, pix].entries()) {
       transform(
         n,
-        'translateX(' + (index ? 1 : -1) * 70 * (1 - alive) + '%) scale(' + (1 - (1 - alive) * 0.18) + ')',
+        'translateX(' +
+          (index ? 1 : -1) * 70 * (1 - alive) +
+          '%) scale(' +
+          (1 - (1 - alive) * 0.18) +
+          ')',
       );
       show(n, alive);
     }
@@ -228,24 +237,23 @@ export function mountOrderStory(story: HTMLElement) {
     transform(el, 'translate3d(0,calc(' + (small ? '0%' : '-50%') + ' + ' + offset + 'px),0)');
   }
   let active = -1;
-  function draw(raw: number) {
-    const p = reduced.matches
-      ? raw < 0.5
-        ? 0
-        : raw < 1.55
-          ? 1.06
-          : raw < 2.55
-            ? 2.09
-            : 3.43
-      : clamp(raw, 0, end);
+  function draw(p: number) {
+    const step = ramp(2.73, 3.38, p);
+    // SVG geometry reads can flush pending style changes. Read before writing the scene.
+    if (p > 2.55 && step !== lastStep) {
+      const pt = route.getPointAtLength(routeLength * step);
+      const x = (pt.x / 500) * mapSize;
+      const y = (pt.y / 500) * mapSize;
+      route.style.strokeDashoffset = String(1 - step);
+      transform(courier, `translate3d(${x}px,${y}px,0) translate(-50%,-50%)`);
+      lastStep = step;
+    }
     const first = ramp(0.28, 0.92, p),
       dark = ramp(1.21, 1.88, p);
-    const warm = [255, 251, 245],
-      peach = [255, 239, 222],
-      vanilla = [255, 247, 232];
-    stage.style.backgroundColor = p < 2.1 ? color(warm, peach, first) : color(peach, vanilla, ramp(2.28, 2.85, p));
-    const radius = 115 * (ramp(1.43, 1.79, p) - ramp(2.42, 2.79, p));
-    wipe.style.clipPath = 'circle(' + radius + '% at 75% 50%)';
+    // Switch the underlying colour only while the dark circle covers the whole stage.
+    stage.style.backgroundColor = p < 2.1 ? '#ffefde' : '#fff7e8';
+    const radius = wipeScale * (ramp(1.43, 1.79, p) - ramp(2.42, 2.79, p));
+    transform(wipe, `translate(-50%,-50%) scale(${radius})`);
     const introOut = ramp(0.02, 0.42, p),
       oneIn = ramp(0.58, 0.95, p),
       oneOut = ramp(1.22, 1.51, p),
@@ -260,7 +268,10 @@ export function mountOrderStory(story: HTMLElement) {
     show(orbit, first * (1 - dark));
     transform(orbit, 'translate(-50%,-50%) scale(' + (0.4 + 0.6 * first + 0.5 * dark) + ')');
     show(hint, 1 - ramp(0.02, 0.17, p), true);
-    drawBurger(p);
+    if (p < 1.44 || lastDraw < 1.44) {
+      drawBurger(p);
+      food.classList.toggle('gxos-resting', p >= 1.44);
+    }
     const phoneIn = ramp(0.42, 0.9, p),
       phoneOut = ramp(1.36, 1.78, p);
     transform(
@@ -302,11 +313,6 @@ export function mountOrderStory(story: HTMLElement) {
         (0.3 + 0.7 * reveal) +
         ')',
     );
-    const step = ramp(2.73, 3.38, p),
-      pt = route.getPointAtLength(routeLength * step);
-    route.style.strokeDashoffset = String(1 - step);
-    courier.style.left = pt.x / 5 + '%';
-    courier.style.top = pt.y / 5 + '%';
     const done = ramp(3.27, 3.43, p);
     show(delivered, done);
     transform(delivered, 'translateY(' + (1 - done) * 38 + 'px)');
@@ -320,9 +326,12 @@ export function mountOrderStory(story: HTMLElement) {
     }
     const a = ramp(1.2, 1.96, p),
       b = ramp(2.28, 3.08, p);
-    const interpolate = (k: number) => mix(mix(stopDims[0][k], stopDims[1][k], a), stopDims[2][k], b);
-    stopsLine.style.left = interpolate(0) + 'px';
-    stopsLine.style.width = interpolate(1) + 'px';
+    const interpolate = (k: number) =>
+      mix(mix(stopDims[0][k], stopDims[1][k], a), stopDims[2][k], b);
+    transform(
+      stopsLine,
+      `translate3d(${interpolate(0)}px,0,0) scaleX(${interpolate(1) / Math.max(1, stopDims[0][1])})`,
+    );
     header?.classList.toggle('gx-order-dark', p > 1.6 && p < 2.6);
   }
 
@@ -337,8 +346,9 @@ export function mountOrderStory(story: HTMLElement) {
   };
   function frame(now: number) {
     raf = 0;
-    const ms = Math.min(66, now - previousTime || 17);
-    previousTime = now;
+    const ms = previousTime ? clamp(now - previousTime, 1, 66) : 1000 / 60;
+    const automated = playing || anim !== null;
+    const reduceMotion = reduced.matches;
     if (anim) {
       const progress = clamp((now - anim.start) / anim.duration);
       const y = mix(anim.startY, anim.endY, ease(progress));
@@ -354,13 +364,23 @@ export function mountOrderStory(story: HTMLElement) {
         window.scrollTo({ top: storyTop + locationP * unit, behavior: 'instant' });
       }
     }
-    const raw = clamp((window.scrollY - storyTop) / unit, 0, end);
-    if (raw !== lastDraw) {
-      draw(raw);
-      lastDraw = raw;
+    const offset = window.scrollY - storyTop;
+    const raw = clamp(offset / unit, 0, end);
+    // Smooth only the illustration. Playback and chapter links already have their own easing.
+    let next = raw;
+    if (reduceMotion) {
+      next = chapters[raw < 0.5 ? 0 : raw < 1.55 ? 1 : raw < 2.55 ? 2 : 3];
+    } else if (!automated && lastDraw >= 0 && offset <= travel) {
+      next = followScroll(lastDraw, raw, ms, unit, touch.matches);
     }
-    header?.classList.toggle('gx-order-solid', window.scrollY > storyTop + travel + 3);
-    if (playing || anim) schedule();
+    if (next !== lastDraw) {
+      draw(next);
+      lastDraw = next;
+    }
+    header?.classList.toggle('gx-order-solid', offset > travel + 3);
+    const moving = playing || anim || (!reduceMotion && next !== raw);
+    previousTime = moving ? now : 0;
+    if (moving) schedule();
   }
   function stop() {
     anim = null;
@@ -421,7 +441,6 @@ export function mountOrderStory(story: HTMLElement) {
     btn.addEventListener('click', () => jump(Number(btn.dataset.to)), { signal }),
   );
   window.addEventListener('scroll', schedule, passive);
-  window.addEventListener('resize', resize, passive);
   window.addEventListener('pageshow', resize, passive);
   reduced.addEventListener(
     'change',
@@ -444,7 +463,17 @@ export function mountOrderStory(story: HTMLElement) {
     'keydown',
     (e) => {
       if (
-        [' ', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key) &&
+        [
+          ' ',
+          'Escape',
+          'Tab',
+          'ArrowDown',
+          'ArrowUp',
+          'PageUp',
+          'PageDown',
+          'Home',
+          'End',
+        ].includes(e.key) &&
         !(e.key === ' ' && document.activeElement === play)
       )
         stop();
@@ -459,10 +488,10 @@ export function mountOrderStory(story: HTMLElement) {
     { signal },
   );
   const observer = new ResizeObserver(resize);
-  observer.observe(target);
-  observer.observe(controls);
-  resize();
-  draw(clamp((window.scrollY - storyTop) / unit, 0, end));
+  // Mobile browser chrome can resize the window without changing our stable svh stage.
+  for (const node of [stage, target, controls, mapInside]) observer.observe(node);
+  measure();
+  frame(performance.now());
   document.fonts.ready.then(() => {
     if (!signal.aborted) resize();
   });
