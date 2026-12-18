@@ -244,7 +244,7 @@ test('lê frente e verso, gera as fotos e permite trocar apenas a foto de um pro
   });
   await page.goto('/ativar/restaurante?modelo=pizzaria');
   const preview = page.locator('iframe[title="Prévia do cardápio"]');
-  await expect(page.getByRole('link', { name: 'Ver prévia do meu cardápio' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ver prévia do meu cardápio' })).toBeVisible();
   await expect(preview).toHaveCount(0);
   await page.getByLabel('Nome do restaurante').fill('Brasa');
   await page.getByLabel('Tipo de restaurante').selectOption('HAMBURGUERIA');

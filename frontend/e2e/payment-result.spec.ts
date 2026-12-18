@@ -288,10 +288,16 @@ test('cartão cancelado mostra X vermelho sem atribuir uma recusa ao banco', asy
   const state = await mockPaymentApi(page);
   await openCardReturn(page);
   await expect(paymentResult(page, 'PENDING')).toBeVisible();
-  await pauseBeforePaymentResult(page);
+  // Keep polling active until the browser receives the canonical cancellation.
+  const nextStatus = page.waitForResponse(
+    async (response) =>
+      new URL(response.url()).pathname === '/orders/card/checkout/status' &&
+      response.request().method() === 'POST' &&
+      response.ok() &&
+      (await response.json()).status === 'CANCELED',
+  );
   state.cardStatus = 'CANCELED';
-  // A consulta automática pode concluir durante o avanço do relógio.
-  await page.clock.runFor(5_000);
+  await nextStatus;
   const canceled = paymentResult(page, 'CANCELED');
   await expect(canceled.getByRole('heading', { name: 'Pagamento cancelado' })).toBeVisible();
   await expectResultIcon(canceled, 'failure');

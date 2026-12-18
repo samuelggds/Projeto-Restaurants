@@ -297,6 +297,12 @@ export default function RestaurantTrialSignup() {
 
   const showPreview = registration === 'enabled' && !tracking && !receipt;
   const mountPreview = showPreview && (!compactPreview || previewRequested);
+  function toggleMobilePreview(open: boolean) {
+    setPreviewRequested(open);
+    const target = document.getElementById(open ? 'gx-signup-preview' : 'gx-trial-title');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'start' });
+  }
   return (
     <main className="gx-trial">
       <header className="gx-trial__nav">
@@ -322,6 +328,7 @@ export default function RestaurantTrialSignup() {
             id="gx-signup-preview"
             className="gx-trial__preview"
             aria-label="Prévia do seu cardápio"
+            tabIndex={-1}
           >
             {mountPreview ? (
               <SignupStorefrontPreview
@@ -339,19 +346,20 @@ export default function RestaurantTrialSignup() {
                 <button
                   type="button"
                   className="gx-trial__primary"
-                  onClick={() => setPreviewRequested(true)}
+                  onClick={() => toggleMobilePreview(true)}
                 >
                   Carregar prévia do cardápio
                 </button>
               </section>
             )}
-            <a
+            <button
+              type="button"
               className="gx-trial__preview-jump"
-              href="#gx-trial-title"
-              onClick={() => setPreviewRequested(false)}
+              aria-controls="gx-signup-preview"
+              onClick={() => toggleMobilePreview(false)}
             >
               Voltar ao cadastro
-            </a>
+            </button>
           </aside>
         ) : (
           <aside className="gx-trial__story" aria-label="Seu cardápio na GastroNexa">
@@ -431,13 +439,14 @@ export default function RestaurantTrialSignup() {
                 )}
               </p>
               <form onSubmit={confirm} aria-busy={busy}>
-                <a
+                <button
+                  type="button"
                   className="gx-trial__preview-jump"
-                  href="#gx-signup-preview"
-                  onClick={() => setPreviewRequested(true)}
+                  aria-controls="gx-signup-preview"
+                  onClick={() => toggleMobilePreview(true)}
                 >
                   Ver prévia do meu cardápio
-                </a>
+                </button>
                 <fieldset disabled={busy} className="gx-trial__fields">
                   {menu.session ? (
                     <>
@@ -568,18 +577,21 @@ export default function RestaurantTrialSignup() {
             </>
           ) : (
             <>
-              <h1 id="gx-trial-title">Cadastre seu restaurante</h1>
+              <h1 id="gx-trial-title" tabIndex={-1}>
+                Cadastre seu restaurante
+              </h1>
               <p>Monte seu primeiro cardápio e solicite um teste grátis para o seu restaurante.</p>
               {!category && demo && (
                 <p>Você experimentou o cardápio {demo.name}. Escolha o tipo da sua loja.</p>
               )}
-              <a
+              <button
+                type="button"
                 className="gx-trial__preview-jump"
-                href="#gx-signup-preview"
-                onClick={() => setPreviewRequested(true)}
+                aria-controls="gx-signup-preview"
+                onClick={() => toggleMobilePreview(true)}
               >
                 Ver prévia do meu cardápio
-              </a>
+              </button>
               <form onSubmit={start} aria-busy={busy}>
                 <fieldset disabled={busy} className="gx-trial__fields">
                   <div className="gx-trial__pair">
